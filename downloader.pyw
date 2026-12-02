@@ -1,0 +1,3330 @@
+"""Melodrop: วางลิงก์ > ยืนยัน > เลือกแบบไฟล์จากรายการ > ดาวน์โหลด
+
+ข้างในใช้ yt-dlp (ดาวน์โหลด) + ffmpeg (รวมไฟล์/แปลง MP3) + CustomTkinter (หน้าตา)
+"""
+import io
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+import urllib.request
+from pathlib import Path
+from importlib.util import find_spec
+from tkinter import filedialog, messagebox
+
+try:
+    import customtkinter as ctk
+    import yt_dlp
+    from PIL import Image
+except ImportError as e:
+    from tkinter import messagebox
+
+    tk.Tk().withdraw()
+    messagebox.showerror("ติดตั้งไม่ครบ", f"ขาด {e.name}\nให้ดับเบิลคลิก setup.bat ก่อน")
+    sys.exit(1)
+
+try:  # ลากไฟล์มาวางในหน้าต่าง (ไม่มีก็ใช้โปรแกรมได้ปกติ แค่ลากวางไม่ได้)
+    from tkinterdnd2 import DND_FILES, DND_TEXT, TkinterDnD
+
+    DND_BASES = (TkinterDnD.DnDWrapper,)
+except Exception:
+    TkinterDnD = None
+    DND_BASES = ()
+
+APP_DIR = Path(__file__).resolve().parent
+MEDIA_EXT = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac", ".wma", ".aiff", ".aif",
+             ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".flv", ".m4v", ".3gp", ".ts"}
+BIN_DIR = APP_DIR / "bin"
+CONFIG = APP_DIR / "config.json"
+ICON_FILE = APP_DIR / "app.ico"
+DEFAULT_FOLDER = Path.home() / "Downloads" / "Melodrop"
+
+# ---------- ธีม ----------
+# แต่ละธีมกำหนดสี มุมโค้ง (RADIUS) การวางหัว (HEADER: left/center) และรูปแบบรายการ (TILES: การ์ด 2 คอลัมน์)
+THEMES = {
+    # ค่าเริ่มต้น: ม่วงลาเวนเดอร์  (MUSIC = สีของเสียงดนตรีในหน้าแยกเสียง)
+    "lavender": dict(
+        NAME="Lavender", LIGHT=True, BG="#f7f3ff", CARD="#ffffff", CARD_SEL="#efe8ff", LINE="#e7defa",
+        LINE2="#d8cbf3", ACCENT="#8f6ee8", ACCENT_HOVER="#7c5adb", ON_ACCENT="#ffffff", TEXT="#2e2645",
+        MUTED="#857ba0", GOOD="#2f9e6a", BAD="#e5484d", RAIL="#efe8fc", MUSIC="#3fb59c",
+    ),
+    # มืด น้ำเงินทะเลลึก
+    "ocean": dict(
+        NAME="Midnight Ocean", LIGHT=False, BG="#0f1720", CARD="#16212c", CARD_SEL="#163246", LINE="#22303e",
+        LINE2="#2c3d4e", ACCENT="#3fb6ff", ACCENT_HOVER="#2aa3ee", ON_ACCENT="#06121c", TEXT="#e8f1f8",
+        MUTED="#8aa0b3", GOOD="#3ddc97", BAD="#ff6b6b", RAIL="#0c131b", MUSIC="#f2b84b",
+    ),
+    # พาสเทลอื่น ๆ
+    "peach": dict(
+        NAME="Peach", LIGHT=True, BG="#fff6f0", CARD="#ffffff", CARD_SEL="#ffece4", LINE="#f4dfd4",
+        LINE2="#ecccbd", ACCENT="#ff7a59", ACCENT_HOVER="#f2603d", ON_ACCENT="#ffffff", TEXT="#3a2823",
+        MUTED="#9b7f74", GOOD="#2f9e6a", BAD="#e5484d", RAIL="#fbe9df", MUSIC="#2c9c88",
+    ),
+    "sakura": dict(
+        NAME="Sakura", LIGHT=True, BG="#fff3f6", CARD="#ffffff", CARD_SEL="#ffe6ed", LINE="#f8dce4",
+        LINE2="#f0c6d2", ACCENT="#ec6f93", ACCENT_HOVER="#de5a80", ON_ACCENT="#ffffff", TEXT="#3b2430",
+        MUTED="#a07d8b", GOOD="#2f9e6a", BAD="#e5484d", RAIL="#fde8ee", MUSIC="#4f97de",
+    ),
+    "sky": dict(
+        NAME="Sky", LIGHT=True, BG="#f0f7ff", CARD="#ffffff", CARD_SEL="#e2efff", LINE="#d9e7f7",
+        LINE2="#c4d8ef", ACCENT="#4a95e6", ACCENT_HOVER="#3683d6", ON_ACCENT="#ffffff", TEXT="#1d2a3a",
+        MUTED="#71849a", GOOD="#2f9e6a", BAD="#e5484d", RAIL="#e4effc", MUSIC="#f08c5a",
+    ),
+    "mint": dict(
+        NAME="Mint", LIGHT=True, BG="#effaf5", CARD="#ffffff", CARD_SEL="#def5ea", LINE="#d3ede1",
+        LINE2="#bde3d1", ACCENT="#25a77a", ACCENT_HOVER="#1d9469", ON_ACCENT="#ffffff", TEXT="#173229",
+        MUTED="#6c8f82", GOOD="#1d9469", BAD="#e5484d", RAIL="#e2f4eb", MUSIC="#ec7f9c",
+    ),
+    "lemon": dict(
+        NAME="Lemon", LIGHT=True, BG="#fffbea", CARD="#ffffff", CARD_SEL="#fff3c4", LINE="#f5ebc4",
+        LINE2="#eadca3", ACCENT="#e8a90c", ACCENT_HOVER="#d49a06", ON_ACCENT="#3a2c05", TEXT="#3a3220",
+        MUTED="#94885f", GOOD="#2f9e6a", BAD="#e5484d", RAIL="#fbf3d2", MUSIC="#7a8ce0",
+    ),
+    "sage": dict(
+        NAME="Sage", LIGHT=True, BG="#f3f6ef", CARD="#ffffff", CARD_SEL="#e6eedd", LINE="#dfe6d6",
+        LINE2="#cbd6be", ACCENT="#6f9a52", ACCENT_HOVER="#5f8845", ON_ACCENT="#ffffff", TEXT="#263021",
+        MUTED="#76826c", GOOD="#4f8a3a", BAD="#e5484d", RAIL="#e8eee1", MUSIC="#d9826a",
+    ),
+}
+for _t in THEMES.values():  # ค่าที่ทุกธีมใช้เหมือนกัน
+    _t.update(RADIUS=16, HEADER="center", TILES=True, ICON="●")
+FONT = "Leelawadee UI"
+
+# ---------- ภาษา ----------
+# ข้อความในโปรแกรมเขียนเป็นภาษาไทย แล้วครอบด้วย T(...)  ถ้าเลือกภาษาอังกฤษ จะดึงคำแปลจาก EN
+# ข้อความที่มีค่าแทรก ใช้ {ชื่อ} แล้วส่งค่าเข้ามา เช่น T("เตรียมไฟล์ {name}…", name=...)
+LANG = "th"
+LANGS = {"th": "ไทย", "en": "English"}
+
+
+def T(text: str, **kw) -> str:
+    if LANG == "en":
+        text = EN.get(text, text)
+    return text.format(**kw) if kw else text
+
+
+EN = {
+    # หน้าหลัก
+    "ดาวน์โหลด": "Download",
+    "แยกเสียง": "Separate",
+    "ไฟล์ของฉัน": "My files",
+    "ตั้งค่า": "Settings",
+    "ลิงก์ YouTube": "YouTube link",
+    "ยืนยัน": "Go",
+    "กำลังอ่าน…": "Reading…",
+    "หยุด": "Stop",
+    "บันทึกที่": "Save to",
+    "เปลี่ยน": "Change",
+    "เปิด": "Open",
+    "ปิด": "Close",
+    "พร้อม": "Ready",
+    "วางลิงก์ YouTube ในช่องด้านบน แล้วกดยืนยัน": "Paste a YouTube link above, then press Go",
+    "ได้ทั้งคลิปเดี่ยวและเพลย์ลิสต์  ·  ลากลิงก์มาวางในหน้าต่างก็ได้":
+        "Single videos and playlists  ·  You can also drag a link into this window",
+    "จากไฟล์ในเครื่อง": "From a file on this computer",
+    "เลือกไฟล์…": "Choose file…",
+    "ช่วงเวลา": "Time range",
+    "ตัดเฉพาะช่วงเวลา": "Trim to a range",
+    "เลือกจากบทในคลิป…": "Pick a chapter…",
+    "ได้ไฟล์ยาว {a}  (จากทั้งหมด {b})": "Output length {a}  (of {b})",
+    "เริ่ม": "Start",
+    "ถึง": "to",
+    "▶ ดูช่วงนี้ใน YouTube": "▶ Preview on YouTube",
+    "พิมพ์เวลาแบบ 01:30.250 (นาที:วินาที.มิลลิวินาที) แล้วกด Enter  ·  ลูกศรขึ้น/ลง ขยับ 0.1 วิ "
+    "(Shift = 1 วิ, Ctrl = 0.01 วิ)":
+        "Type a time like 01:30.250 (min:sec.ms) and press Enter  ·  Up/Down arrows move 0.1 s "
+        "(Shift = 1 s, Ctrl = 0.01 s)",
+    "อ่านเวลาไม่ออก พิมพ์แบบ 1:30 หรือ 1:02:30": "Can't read that time. Type it like 1:30 or 1:02:30",
+    "แบบไฟล์": "Format",
+    "วิดีโอ MP4": "Video MP4",
+    "เสียง MP3": "Audio MP3",
+    "แยกเสียงร้อง": "Separate vocals",
+    "โมเดล AI ที่ใช้แยก": "AI model",
+    "ประมวลผลด้วย": "Run on",
+    "การ์ดจอ (GPU)": "Graphics card (GPU)",
+    "การ์ดจอ (ไม่พบ)": "GPU (not found)",
+    "แยกเสียงด้วยการ์ดจอ (เร็ว)": "Separating on the graphics card (fast)",
+    "แยกเสียงด้วย CPU: ช้ากว่าการ์ดจอหลายเท่า":
+        "Separating on the CPU: several times slower",
+    "ไม่มีตัวเลือกในหมวดนี้": "No options in this category",
+    "แยกเสียงจากคลิปนี้": "Separate this video",
+    "เลือกไฟล์แล้วแยกเสียง…": "Choose a file to separate…",
+    "เลือกแบบไฟล์ แล้วกดดาวน์โหลด": "Choose a format, then press Download",
+    "เลือกโมเดล แล้วกดแยกเสียง": "Choose a model, then press Separate",
+    "ลากไฟล์เพลง/คลิปมาวาง หรือกดเลือกไฟล์ เพื่อแยกเสียงร้อง":
+        "Drop a song or video file here, or choose a file, to separate the vocals",
+    "เพลย์ลิสต์แยกเสียงไม่ได้ ไปที่ ดาวน์โหลด หรือเลือกไฟล์ในเครื่อง":
+        "Playlists can't be separated. Use Download, or choose a file on this computer",
+    # ตัวเลือกแบบไฟล์
+    "ดีที่สุด": "Best",
+    "  (เครื่องเก่าอาจเปิดไม่ได้)": "  (may not play on older devices)",
+    "คุณภาพสูงสุด": "Highest quality",
+    "แนะนำ": "Recommended",
+    "ไฟล์เล็ก": "Small file",
+    "เสียงต้นฉบับ ไม่แปลง (เร็วสุด)": "Original audio, not converted (fastest)",
+    "MP4 · ทุกคลิป ({count} คลิป)": "MP4 · every video ({count} videos)",
+    "ทุกคลิป ({count} คลิป)": "Every video ({count} videos)",
+    "แม่นยำ": "Accurate",
+    "เร็ว": "Fast",
+    "แยกด้วย 2 โมเดลแล้วเฉลี่ยผล": "Separates with 2 models and averages the results",
+    "แยกด้วยโมเดลตัวเดียว": "Separates with a single model",
+    "เสียงสะอาดกว่าแบบเร็ว": "Cleaner than Fast",
+    "ใช้เวลาน้อยที่สุด": "Takes the least time",
+    "ปกติ": "Standard",
+    "ละเอียด": "Detailed",
+    # ข้อมูลลิงก์และการดาวน์โหลด
+    "ยังไม่มีลิงก์ วางลิงก์ก่อนครับ": "No link yet. Paste a link first",
+    "กำลังอ่านข้อมูลลิงก์…": "Reading the link…",
+    "เพลย์ลิสต์ · {count} คลิป": "Playlist · {count} videos",
+    "{n} ครั้ง": "{n} views",
+    "ลิงก์นี้ไม่มีไฟล์ให้โหลด": "Nothing to download from this link",
+    "✘ อ่านลิงก์ไม่ได้: ": "✘ Couldn't read the link: ",
+    "กำลังโหลดและตัดช่วง {a} – {b}…  (วิดีโอต้องแปลงจุดตัด อาจใช้เวลาสักพัก)":
+        "Downloading and trimming {a} – {b}…  (video cuts need re-encoding, this may take a while)",
+    "เริ่มดาวน์โหลด…": "Starting download…",
+    "ผู้ใช้กดหยุด": "Stopped by user",
+    "เสียง": "audio",
+    "ภาพ": "video",
+    "คลิป {idx}/{n} · ": "Video {idx}/{n} · ",
+    "กำลังโหลด{part}  {pct}%   {speed}   เหลือ {eta}": "Downloading {part}  {pct}%   {speed}   {eta} left",
+    "กำลังรวม/แปลงไฟล์…": "Merging / converting…",
+    "หาไฟล์เสียงที่โหลดมาไม่เจอ": "Couldn't find the downloaded audio",
+    "หยุดแล้ว": "Stopped",
+    "โหลดเสร็จบางส่วน มีบางคลิปที่โหลดไม่ได้": "Partly done: some videos couldn't be downloaded",
+    "✔ ดาวน์โหลดเสร็จแล้ว กด “เปิด” เพื่อดูไฟล์": "✔ Download complete. Press “Open” to see the files",
+    "✘ ไม่สำเร็จ: ": "✘ Failed: ",
+    "⚠ ไม่พบ ffmpeg: แปลง MP3 และรวมไฟล์ความชัดสูงจะทำไม่ได้ ให้รัน setup.bat":
+        "⚠ ffmpeg not found: MP3 conversion and high-resolution merging won't work. Run setup.bat",
+    # ลากไฟล์มาวาง
+    "ปล่อยเพื่อแยกเสียงร้อง": "Drop to separate vocals",
+    "ไฟล์เพลงหรือคลิป เช่น mp3 · m4a · wav · flac · mp4 · mkv · mov":
+        "Song or video files such as mp3 · m4a · wav · flac · mp4 · mkv · mov",
+    "ลากลิงก์ YouTube มาวางก็ได้ จะอ่านลิงก์ให้เลย": "You can drop a YouTube link too, it will be read right away",
+    "รอให้งานที่ทำอยู่เสร็จก่อน": "Wait for the current job to finish",
+    "กำลังทำงานอยู่ รอให้เสร็จก่อนแล้วค่อยลากไฟล์ใหม่": "Busy. Wait for the current job before dropping another file",
+    "✘ {name} ไม่ใช่ไฟล์เพลงหรือคลิป": "✘ {name} is not a song or video file",
+    "แยกทีละไฟล์: เริ่มจาก {name} (ไฟล์อื่นลากมาใหม่ทีหลัง)":
+        "One file at a time: starting with {name} (drop the others later)",
+    "ลากมาได้แค่ไฟล์เพลง/คลิป หรือลิงก์ YouTube": "Only song/video files or YouTube links can be dropped",
+    # แยกเสียง
+    "ยังไม่ได้ติดตั้งตัวแยกเสียง": "Vocal separator not installed",
+    "เลือกไฟล์เพลงหรือคลิป": "Choose a song or video file",
+    "เพลง/คลิป": "Songs / videos",
+    "ทุกไฟล์": "All files",
+    "เตรียมไฟล์ {name}…": "Preparing {name}…",
+    "เตรียมไฟล์เสียง…": "Preparing audio…",
+    "เปิดไฟล์เสียงไม่ได้ ": "Couldn't open the audio file ",
+    "กำลังดาวน์โหลดโมเดล AI (ครั้งแรกครั้งเดียว)": "Downloading the AI model (first time only)",
+    "กำลังแยกเสียงร้องกับดนตรี": "Separating vocals and music",
+    "กำลังเปิดตัวแยกเสียง (AI)…": "Starting the AI separator…",
+    "กำลังเตรียมโมเดล AI… (ครั้งแรกต้องดาวน์โหลดโมเดล รอสักครู่)":
+        "Preparing the AI model… (the first time it has to be downloaded, please wait)",
+    "ตัวแยกเสียงหยุดทำงาน (รหัส {n})": "The separator stopped (code {n})",
+    "กำลังเตรียมเครื่องเล่น…": "Preparing the player…",
+    "✔ แยกเสียงเสร็จแล้ว":
+        "✔ Separation done",
+    "✘ แยกเสียงไม่สำเร็จ: ": "✘ Separation failed: ",
+    "เปิดหน้าต่างฟังไม่ได้: {e}": "Couldn't open the player: {e}",
+    # หน้าต่างผลการแยกเสียง
+    "ผลการแยกเสียง": "Separation result",
+    "ฟังเทียบ": "Listen",
+    "ปรับเสียง": "Mix",
+    "เสียงรวม": "Master",
+    "ปุ่มลัด": "Presets",
+    "บันทึก": "Save",
+    "เสียงร้อง": "Vocals",
+    "ดนตรี": "Music",
+    "ต้นฉบับ": "Original",
+    "ร้องตาม": "Sing-along",
+    "แบบที่ปรับไว้": "Current mix",
+    "ได้ยิน: ": "Hearing: ",
+    "เงียบ": "Silence",
+    "เสียงร้องอย่างเดียว": "Vocals only",
+    "ดนตรีอย่างเดียว (คาราโอเกะ)": "Music only (karaoke)",
+    "เสียงร้อง {v}% · ดนตรี {m}%": "Vocals {v}% · music {m}%",
+    "ยังไม่ได้บันทึก": "Not saved yet",
+    "บันทึกไฟล์ที่เลือก": "Save selected",
+    "กำลังบันทึก…": "Saving…",
+    "ติ๊กเลือกอย่างน้อย 1 อย่างก่อน": "Tick at least one item first",
+    "แบบที่ปรับไว้ตอนนี้เงียบทั้งหมด เพิ่มเสียงก่อนแล้วค่อยบันทึก": "The current mix is silent. Raise a level before saving",
+    "บันทึกไม่ได้: {e}": "Couldn't save: {e}",
+    "✔ บันทึกแล้ว: {names}": "✔ Saved: {names}",
+    "✔ บันทึกไฟล์แยกเสียงแล้ว ({names})": "✔ Saved separated files ({names})",
+    "เปิดโฟลเดอร์": "Open folder",
+    "ยังไม่ได้บันทึกไฟล์ที่แยกไว้\nปิดเลยไหม? (ผลการแยกจะหายไป)":
+        "The separated files haven't been saved.\nClose anyway? (the result will be lost)",
+    "ปิดผลการแยกเสียงแล้ว (ไม่ได้บันทึก)": "Closed the separation result (not saved)",
+    "เล่นไม่ได้: {e}": "Can't play: {e}",
+    "เลือกทั้งเพลง": "Whole song",
+    "ยังไม่พร้อม": "Not ready",
+    "ไฟล์ของตัวแยกเสียงไม่ครบ ให้ติดตั้งโปรแกรมใหม่อีกครั้ง":
+        "Some separator files are missing. Please reinstall the program",
+    "{label}…  {pct}%  ({got} / {total})": "{label}…  {pct}%  ({got} / {total})",
+    "แบบที่เลือกต้องโหลดชุด AI เพิ่มก่อน": "this choice needs the AI pack first",
+    "อัปเดต yt-dlp": "Update yt-dlp",
+    "ส่วนเสริม": "Add-ons",
+    "ยกเลิก": "Cancel",
+    "ยกเลิกแล้ว": "Cancelled",
+    "ขนาดราว {size}": "about {size}",
+    "โมเดลแม่นยำ": "Accurate model",
+    "แยกเสียงได้สะอาดกว่าโมเดลเร็ว": "Cleaner separation than the fast model",
+    "ระดับละเอียด": "Detailed level",
+    "ใช้หลายโมเดลช่วย ลบเสียงก้องและเสียงซ่าในเสียงร้อง": "Uses several models and removes reverb and noise from vocals",
+    "ได้เสียงร้องหลัก เสียงประสาน และดนตรีแยกกัน": "Gives lead vocals, backing vocals and music separately",
+    "{name}: กำลังโหลดชุด AI (ขั้น {i}/{n})": "{name}: downloading the AI pack (step {i}/{n})",
+    "{name}: กำลังโหลดโมเดล (ขั้น {i}/{n})": "{name}: downloading the model (step {i}/{n})",
+    "{name}: กำลังย่อโมเดล (ขั้น {i}/{n})": "{name}: compacting the model (step {i}/{n})",
+    "✔ โหลด{name}แล้ว": "✔ {name} downloaded",
+    "✘ โหลดส่วนเสริมไม่สำเร็จ: ": "✘ Add-on download failed: ",
+    "ส่วนเสริมที่มี: {names}": "Add-ons: {names}",
+    "ยังไม่มีส่วนเสริม โหลดเพิ่มได้ที่หน้าแยกเสียง": "No add-ons yet. Download them on the Separate page",
+    "ถ้าโหลดจาก YouTube ไม่ได้ ให้กดอัปเดต yt-dlp": "If YouTube downloads stop working, press Update yt-dlp",
+    "กำลังอัปเดต yt-dlp…": "Updating yt-dlp…",
+    "กำลังอัปเดต yt-dlp": "Updating yt-dlp",
+    "✔ อัปเดต yt-dlp แล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่": "✔ yt-dlp updated. Restart the program to use it",
+    "✘ อัปเดตไม่สำเร็จ: ": "✘ Update failed: ",
+    "ไม่พบ": "not found",
+    "ลบเสียงก้องในเสียงร้อง": "Remove reverb from vocals",
+    "ลบเสียงซ่าในเสียงร้อง": "Remove noise from vocals",
+    "แยกเสียงร้องหลักออกจากเสียงประสาน": "Split lead vocals from backing vocals",
+    "กำลังแยกซ้ำด้วยโมเดลที่ 2": "Separating again with a 2nd model",
+    "กำลังลบเสียงก้อง": "Removing reverb",
+    "กำลังลบเสียงซ่า": "Removing noise",
+    "กำลังแยกเสียงประสาน": "Splitting backing vocals",
+    " (ขั้น {i}/{n})": " (step {i}/{n})",
+    "เสียงประสาน": "Backing vocals",
+    "ร้อง": "vocals",
+    "ประสาน": "backing",
+    "คาราโอเกะ": "Karaoke",
+    "คาราโอเกะ (เหลือเสียงประสาน)": "Karaoke (backing vocals kept)",
+    "ชนิดไฟล์": "File type",
+    "แบบที่ปรับไว้ ({parts})": "Current mix ({parts})",
+    " (มิกซ์ {parts})": " (mix {parts})",
+    "ลากขอบซ้าย/ขวาของกรอบเพื่อเลือกช่วงที่จะเอา": "Drag the frame's left/right edges to pick the part to keep",
+    "ช่วงที่เลือก: ทั้งเพลง ({c})": "Selection: whole song ({c})",
+    "ช่วงที่เลือก {a} – {b}  ({c})": "Selection {a} – {b}  ({c})",
+    # ไฟล์ของฉัน
+    "รีเฟรช": "Refresh",
+    "ยังไม่มีไฟล์ในโฟลเดอร์นี้": "No files in this folder yet",
+    "แสดงในโฟลเดอร์": "Show in folder",
+    "แสดง 300 ไฟล์ล่าสุด จากทั้งหมด {n} ไฟล์": "Showing the latest 300 of {n} files",
+    # ตั้งค่า
+    "ที่บันทึกไฟล์": "Save location",
+    "สีธีม": "Theme colour",
+    "ภาษา": "Language",
+    "ตัวแยกเสียงร้อง (AI)": "Vocal separator (AI)",
+    "โฟลเดอร์โมเดล": "Model folder",
+    "พร้อม · ใช้การ์ดจอ": "Ready · using the GPU",
+    "พร้อม · ใช้ CPU": "Ready · using the CPU",
+    "AI แยกเสียง: ยังไม่ติดตั้ง": "AI separator: not installed",
+    "AI แยกเสียง: พร้อม · ใช้การ์ดจอ": "AI separator: ready · GPU",
+    "AI แยกเสียง: พร้อม · ใช้ CPU": "AI separator: ready · CPU",
+    "เครื่องมือ": "Tools",
+    "พบแล้ว": "found",
+    "รอให้งานที่ทำอยู่เสร็จก่อน แล้วค่อยเปลี่ยนสี": "Wait for the current job to finish before changing the theme",
+    "รอให้งานที่ทำอยู่เสร็จก่อน แล้วค่อยเปลี่ยนภาษา": "Wait for the current job to finish before changing the language",
+    # เมนูคลิกขวา
+    "วาง": "Paste",
+    "คัดลอก": "Copy",
+    "ตัด": "Cut",
+    "เลือกทั้งหมด": "Select all",
+}
+
+
+
+def apply_theme(name: str) -> str:
+    name = name if name in THEMES else "lavender"
+    globals().update(THEMES[name])
+    return name
+
+
+THEME = apply_theme("lavender")
+
+CODECS = {"avc1": "H.264", "vp09": "VP9", "vp9": "VP9", "av01": "AV1", "hev1": "H.265", "hvc1": "H.265"}
+
+
+def F(size=13, weight="normal"):
+    return ctk.CTkFont(family=FONT, size=size, weight=weight)
+
+
+def find_ffmpeg() -> str | None:
+    """หา ffmpeg: bin/ffmpeg.exe > ใน PATH > ตัวที่มากับ imageio-ffmpeg (คัดลอกมาไว้ bin/)"""
+    local = BIN_DIR / "ffmpeg.exe"
+    if local.exists():
+        return str(local)
+    on_path = shutil.which("ffmpeg")
+    if on_path:
+        return on_path
+    try:
+        import imageio_ffmpeg
+
+        BIN_DIR.mkdir(exist_ok=True)
+        shutil.copy2(imageio_ffmpeg.get_ffmpeg_exe(), local)  # yt-dlp ต้องการชื่อ ffmpeg.exe
+        return str(local)
+    except Exception:
+        return None
+
+
+def human_size(n) -> str:
+    if not n:
+        return ""
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+        n /= 1024
+    return ""
+
+
+def human_time(sec) -> str:
+    if not sec:
+        return ""
+    sec = int(sec)
+    h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def clock(sec: float) -> str:
+    """เวลาแบบ 1:05 / 1:02:05 (แสดง 0:00 ได้ ต่างจาก human_time)"""
+    sec = int(round(sec))
+    h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def clock_ms(sec: float) -> str:
+    """เวลาละเอียดถึงมิลลิวินาที: 00:43.250 / 1:02:03.250"""
+    ms = int(round(max(sec, 0.0) * 1000))
+    s, ms = divmod(ms, 1000)
+    h, s = divmod(s, 3600)
+    m, s = divmod(s, 60)
+    return f"{h}:{m:02d}:{s:02d}.{ms:03d}" if h else f"{m:02d}:{s:02d}.{ms:03d}"
+
+
+def cut_label(cut: tuple[float, float]) -> str:
+    """ช่วงเวลาในชื่อไฟล์ (ใช้ : ไม่ได้) ถ้าไม่มีเศษวินาทีก็ไม่ต้องใส่มิลลิวินาที"""
+    exact = all(abs(t - round(t)) < 0.0005 for t in cut)
+    f = clock if exact else clock_ms
+    return f"{f(cut[0])}-{f(cut[1])}".replace(":", ".")
+
+
+def parse_clock(text: str) -> float | None:
+    """อ่านเวลา: '01:23.450' / '1:02:03.5' / '01.23.450' (นาที.วินาที.มิลลิวินาที) / '1.30' (นาที.วินาที) / '83' (วินาที)
+    อ่านไม่ออก -> None"""
+    t = text.strip().replace(" ", "").replace(",", ".")
+    if not t:
+        return None
+    frac = 0.0
+    if ":" in t:
+        if "." in t:
+            t, f = t.rsplit(".", 1)
+            if not f.isdigit():
+                return None
+            frac = float("0." + f)
+        parts = t.split(":")
+    else:
+        parts = t.split(".")
+        if len(parts) >= 3:  # mm.ss.fff หรือ hh.mm.ss.fff
+            f = parts.pop()
+            if not f.isdigit():
+                return None
+            frac = float("0." + f)
+    if len(parts) > 3 or not all(p.isdigit() for p in parts):
+        return None
+    sec = 0
+    for p in parts:
+        sec = sec * 60 + int(p)
+    return sec + frac
+
+
+def codec_name(vcodec: str) -> str:
+    return CODECS.get((vcodec or "").split(".")[0], (vcodec or "?").split(".")[0].upper())
+
+
+def fsize(f) -> int:
+    return f.get("filesize") or f.get("filesize_approx") or 0
+
+
+def res_label(h: int) -> tuple[str, str]:
+    """(ข้อความหลัก, ป้ายเสริม)"""
+    tag = {4320: "8K", 2160: "4K", 1440: "2K", 1080: "Full HD", 720: "HD"}.get(h, "")
+    return f"{h}p", tag
+
+
+# ---------- สร้างรายการแบบไฟล์จากข้อมูลวิดีโอ ----------
+def options_for_video(info: dict) -> tuple[list, list]:
+    fmts = info.get("formats") or []
+    dur = info.get("duration") or 0
+
+    # เสียง: สเตอริโอธรรมดา (ไม่เอา 5.1 / ac-3 / iamf) ไม่เอาแบบ DRC
+    audios = [
+        f for f in fmts
+        if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none")
+        and (f.get("audio_channels") or 2) <= 2
+        and (f.get("acodec") or "").split(".")[0] in ("mp4a", "opus", "vorbis", "mp3", "aac")
+    ] or [f for f in fmts if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none")]
+
+    def a_key(f):
+        note = (f.get("format_note") or "").lower() + (f.get("format_id") or "")
+        return (f.get("language_preference") or 0, "drc" not in note, f.get("protocol") == "https", f.get("abr") or 0)
+
+    m4a = [f for f in audios if (f.get("acodec") or "").startswith("mp4a")]
+    best_a = max(m4a or audios, key=a_key) if audios else None
+
+    by_h: dict[int, dict] = {}
+    for f in fmts:
+        h = f.get("height")
+        if not h or f.get("vcodec") in (None, "none"):
+            continue
+        # ไฟล์ตรง (https) ก่อนสตรีม m3u8 > fps สูง > H.264 > บิตเรตสูง
+        key = (f.get("protocol") == "https", f.get("fps") or 0, codec_name(f.get("vcodec")) == "H.264", f.get("tbr") or 0)
+        cur = by_h.get(h)
+        if cur is None or key > cur[0]:
+            by_h[h] = (key, f)
+
+    video = []
+    for h in sorted(by_h, reverse=True):
+        f = by_h[h][1]
+        has_audio = f.get("acodec") not in (None, "none")
+        fid = f["format_id"] if has_audio or not best_a else f"{f['format_id']}+{best_a['format_id']}"
+        size = fsize(f) + (0 if has_audio or not best_a else fsize(best_a))
+        main, tag = res_label(h)
+        fps = int(f.get("fps") or 0)
+        codec = codec_name(f.get("vcodec"))
+        detail = f"MP4 · {codec}" + (f" · {fps}fps" if fps > 30 else "")
+        if codec in ("AV1", "VP9", "H.265"):
+            detail += T("  (เครื่องเก่าอาจเปิดไม่ได้)")
+        video.append({
+            "kind": "video", "main": main, "tag": tag, "detail": detail, "bytes": size,
+            "size": ("~ " if not f.get("filesize") else "") + human_size(size) if size else "",
+            "format": f"{fid}/bv*[height<={h}]+ba/b[height<={h}]/b",
+        })
+
+    audio = []
+    for kbps, note in (("320", T("คุณภาพสูงสุด")), ("192", T("แนะนำ")), ("128", T("ไฟล์เล็ก"))):
+        size = dur * int(kbps) * 1000 / 8 if dur else 0
+        audio.append({
+            "kind": "mp3", "main": "MP3", "tag": f"{kbps} kbps", "detail": note, "bytes": size,
+            "size": "~ " + human_size(size) if size else "", "bitrate": kbps,
+        })
+    if best_a:
+        audio.append({
+            "kind": "m4a", "main": best_a.get("ext", "m4a").upper(), "tag": f"{int(best_a.get('abr') or 0)} kbps",
+            "detail": T("เสียงต้นฉบับ ไม่แปลง (เร็วสุด)"), "size": human_size(fsize(best_a)), "bytes": fsize(best_a),
+            "format": f"{best_a['format_id']}/bestaudio",
+        })
+    return video, audio
+
+
+# แยกเสียงร้อง/ดนตรี: โมเดลของ audio-separator (ดาวน์โหลดอัตโนมัติครั้งแรกไว้ใน models/)
+SEP_MODELS = [
+    # ระดับ "ปกติ" ใช้โมเดลตัวเดียว  ระดับ "ละเอียด" ทำ extras ต่อ (ชื่อตรงกับที่ separate.py รับ)
+    # points = คำอธิบายใต้ชื่อโมเดลของแต่ละระดับ
+    {"kind": "sep", "main": "แม่นยำ", "tag": "MelBand RoFormer", "model": "vocals_mel_band_roformer.ckpt",
+     "extras": ["ensemble", "dereverb", "denoise"],
+     "points": {"normal": ["แยกด้วยโมเดลตัวเดียว", "เสียงสะอาดกว่าแบบเร็ว"],
+                "fine": ["แยกด้วย 2 โมเดลแล้วเฉลี่ยผล", "ลบเสียงก้องในเสียงร้อง", "ลบเสียงซ่าในเสียงร้อง"]}},
+    {"kind": "sep", "main": "เร็ว", "tag": "MDX-Net", "model": "UVR-MDX-NET-Inst_HQ_3.onnx",
+     "extras": ["dereverb", "denoise"],
+     "points": {"normal": ["แยกด้วยโมเดลตัวเดียว", "ใช้เวลาน้อยที่สุด"],
+                "fine": ["แยกด้วยโมเดลตัวเดียว", "ลบเสียงก้องในเสียงร้อง", "ลบเสียงซ่าในเสียงร้อง"]}},
+]
+MODEL_EXTRAS = {m["model"]: m["extras"] for m in SEP_MODELS}
+SEP_LEVELS = (("normal", "ปกติ"), ("fine", "ละเอียด"))
+
+# ส่วนเสริม: โหลดเพิ่มในหน้าแยกเสียง (ต้องมีชุด AI = PyTorch ก่อน ถ้ายังไม่มีจะโหลดให้ด้วย)
+# MB = ขนาดที่ต้องโหลด (โหลดเสร็จแปลงเป็น 16 บิต เหลือครึ่งเดียวบนเครื่อง)
+MODEL_MB = {"vocals_mel_band_roformer.ckpt": 870, "model_bs_roformer_ep_317_sdr_12.9755.ckpt": 610,
+            "dereverb_mel_band_roformer_anvuew_sdr_19.1729.ckpt": 870,
+            "denoise_mel_band_roformer_aufr33_sdr_27.9959.ckpt": 870,
+            "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt": 870}
+ADDONS = (
+    ("accurate", "โมเดลแม่นยำ", "แยกเสียงได้สะอาดกว่าโมเดลเร็ว", ["vocals_mel_band_roformer.ckpt"]),
+    ("fine", "ระดับละเอียด", "ใช้หลายโมเดลช่วย ลบเสียงก้องและเสียงซ่าในเสียงร้อง",
+     ["model_bs_roformer_ep_317_sdr_12.9755.ckpt", "dereverb_mel_band_roformer_anvuew_sdr_19.1729.ckpt",
+      "denoise_mel_band_roformer_aufr33_sdr_27.9959.ckpt"]),
+    ("karaoke", "แยกเสียงร้องหลักออกจากเสียงประสาน", "ได้เสียงร้องหลัก เสียงประสาน และดนตรีแยกกัน",
+     ["mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt"]),
+)
+PACK_MB = {"gpu": 2100, "cpu": 300}  # ชุด AI (PyTorch + ส่วนประกอบ)
+
+
+def mb_text(mb: float) -> str:
+    return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
+MODEL_DIR = APP_DIR / "models"
+
+
+def sep_detail(m: dict, level: str) -> str:
+    return "\n".join("- " + T(x) for x in m["points"][level])
+
+
+def options_for_sep(dur: float, level: str = "normal") -> list:
+    size = dur * 320_000 / 8 * 2 if dur else 0  # MP3 320 kbps สองไฟล์
+    return [dict(m, main=T(m["main"]), detail=sep_detail(m, level), size="")
+            for m in SEP_MODELS]
+
+
+def fast_ready() -> bool:
+    """โหมดเร็วระดับปกติ: ใช้แค่ onnxruntime (มากับตัวลงเสมอ)"""
+    return all(find_spec(m) for m in ("onnxruntime", "pygame", "soundfile"))
+
+
+def full_ready() -> bool:
+    """ชุด AI เพิ่ม (PyTorch + audio-separator) สำหรับโหมดแม่นยำ ระดับละเอียด และแยกเสียงประสาน"""
+    import importlib
+
+    importlib.invalidate_caches()
+    return all(find_spec(m) for m in ("torch", "audio_separator"))
+
+
+def safe_name(text: str, limit: int = 90) -> str:
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", text or T("เสียง")).strip(" .")
+    return re.sub(r"\s+", " ", text)[:limit] or T("เสียง")
+
+
+def options_for_playlist(count: int) -> tuple[list, list]:
+    video = []
+    for h in (None, 1080, 720, 480, 360):
+        main, tag = (T("ดีที่สุด"), "") if h is None else res_label(h)
+        cap = f"[height<={h}]" if h else ""
+        video.append({
+            "kind": "video", "main": main, "tag": tag, "detail": T("MP4 · ทุกคลิป ({count} คลิป)", count=count),
+            "size": "", "format": f"bv*{cap}+ba/b{cap}/b",
+        })
+    audio = [{
+        "kind": "mp3", "main": "MP3", "tag": f"{k} kbps", "detail": T("ทุกคลิป ({count} คลิป)", count=count), "size": "", "bitrate": k,
+    } for k in ("320", "192", "128")]
+    return video, audio
+
+
+# ---------- ข้อความแบบเบา ----------
+# CTkLabel เป็นแคนวาสที่วาดใหม่ทุกครั้งที่ขนาดหน้าต่างเปลี่ยน (ช้ามาก)
+# ข้อความที่ไม่มีมุมโค้งจึงใช้ tk.Label ธรรมดาแทน แล้วคูณขนาดตามสเกลจอเอง
+SCALE = 1.0
+
+
+def S(px: float) -> int:
+    return round(px * SCALE)
+
+
+def TF(size=13, weight="normal"):
+    return (FONT, -S(size), weight)  # ค่าติดลบ = พิกเซล (ตรงกับที่ CTkFont ใช้)
+
+
+def L(master, text="", size=13, weight="normal", color=None, bg=None, **kw):
+    return tk.Label(master, text=text, font=TF(size, weight), fg=color or MUTED, bg=bg or BG, bd=0, padx=0, pady=0, **kw)
+
+
+def Box(master, bg=None):
+    return tk.Frame(master, bg=bg or BG, bd=0, highlightthickness=0)
+
+
+def Rule(master, color=None, vertical=False):
+    """เส้นคั่นบาง 1 px"""
+    f = tk.Frame(master, bg=color or LINE, bd=0, highlightthickness=0)
+    f.configure(**({"width": 1} if vertical else {"height": 1}))
+    return f
+
+
+SYMBOL = "Segoe UI Symbol"
+
+
+class RailItem(tk.Frame):
+    """ปุ่มในแถบเมนูข้าง: ไอคอนบน ชื่อล่าง"""
+
+    def __init__(self, master, icon: str, text: str, command):
+        super().__init__(master, bg=RAIL, bd=0, highlightthickness=1, highlightbackground=RAIL,
+                         highlightcolor=RAIL, cursor="hand2")
+        self.icon = tk.Label(self, text=icon, font=(SYMBOL, -S(20)), fg=MUTED, bg=RAIL, bd=0, cursor="hand2")
+        self.icon.pack(pady=(S(9), 0))
+        self.text = L(self, text, 11, color=MUTED, bg=RAIL, cursor="hand2")
+        self.text.pack(pady=(S(2), S(8)))
+        self.on = False
+        for w in (self, self.icon, self.text):
+            w.bind("<Button-1>", lambda _e: command())
+            w.bind("<Enter>", lambda _e: self.hover(True))
+            w.bind("<Leave>", lambda _e: self.hover(False))
+
+    def paint(self, bg, fg, line, bold):
+        self.configure(bg=bg, highlightbackground=line, highlightcolor=line)
+        self.icon.configure(bg=bg, fg=fg)
+        self.text.configure(bg=bg, fg=fg, font=TF(11, "bold" if bold else "normal"))
+
+    def set_on(self, on: bool):
+        self.on = on
+        if on:
+            self.paint(CARD, ACCENT, LINE2, True)
+        else:
+            self.paint(RAIL, MUTED, RAIL, False)
+
+    def hover(self, h: bool):
+        if not self.on:
+            self.paint(LINE if h else RAIL, TEXT if h else MUTED, LINE if h else RAIL, False)
+
+
+# ---------- กล่องรายการที่เลื่อนได้ ----------
+class ScrollList(tk.Frame):
+    """แทน CTkScrollableFrame ซึ่งสั่งวาดทั้งหน้าต่างใหม่ทุกครั้งที่แถบเลื่อนขยับ (ต้นเหตุที่หน้าต่างหน่วง)"""
+
+    def __init__(self, master, height: int):
+        super().__init__(master, bg=BG, bd=0, highlightthickness=0)
+        self.THUMB, self.THUMB_HOVER = LINE2, MUTED
+        self.canvas = tk.Canvas(self, bg=BG, bd=0, highlightthickness=0, height=S(height), yscrollincrement=S(24))
+        self.bar = tk.Canvas(self, bg=BG, bd=0, highlightthickness=0, width=S(10), height=1)
+        self.bar.pack(side="right", fill="y", padx=(S(4), 0))
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.inner = Box(self.canvas)
+        self.win = self.canvas.create_window(0, 0, anchor="nw", window=self.inner)
+        self.thumb = self.bar.create_line(0, 0, 0, 0, width=S(6), capstyle="round", fill=self.THUMB)
+        self.span = (0.0, 1.0)
+        self.drag = None
+
+        self.inner.bind("<Configure>", lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.win, width=e.width))
+        self.canvas.configure(yscrollcommand=self.set_span)
+        self.bar.bind("<Configure>", lambda _e: self.draw_thumb())
+        self.bar.bind("<Button-1>", self.press)
+        self.bar.bind("<B1-Motion>", self.motion)
+        self.bar.bind("<Enter>", lambda _e: self.bar.itemconfigure(self.thumb, fill=self.THUMB_HOVER))
+        self.bar.bind("<Leave>", lambda _e: self.bar.itemconfigure(self.thumb, fill=self.THUMB))
+        # ล้อเมาส์ทำงานเฉพาะตอนเมาส์อยู่บนรายการ
+        self.bind("<Enter>", lambda _e: self.bind_all("<MouseWheel>", self.wheel))
+        self.bind("<Leave>", lambda _e: self.unbind_all("<MouseWheel>"))
+
+    def scrollable(self) -> bool:
+        return self.span[1] - self.span[0] < 0.999
+
+    def set_span(self, first, last):
+        self.span = (float(first), float(last))
+        self.draw_thumb()
+
+    def draw_thumb(self):
+        if not self.scrollable():
+            self.bar.itemconfigure(self.thumb, state="hidden")
+            return
+        h = self.bar.winfo_height()
+        x = self.bar.winfo_width() / 2
+        r = S(3)
+        y0, y1 = self.span[0] * h + r, max(self.span[1] * h - r, self.span[0] * h + r + S(16))
+        self.bar.coords(self.thumb, x, y0, x, y1)
+        self.bar.itemconfigure(self.thumb, state="normal")
+
+    def press(self, e):
+        h = max(self.bar.winfo_height(), 1)
+        first, last = self.span
+        if first * h <= e.y <= last * h:
+            self.drag = (e.y, first)
+        else:  # คลิกที่ราง: กระโดดไปตรงนั้น
+            self.drag = None
+            self.canvas.yview_moveto(e.y / h - (last - first) / 2)
+
+    def motion(self, e):
+        if self.drag:
+            y, first = self.drag
+            self.canvas.yview_moveto(first + (e.y - y) / max(self.bar.winfo_height(), 1))
+
+    def wheel(self, e):
+        if self.scrollable():
+            self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+
+    def to_top(self):
+        self.canvas.yview_moveto(0)
+
+
+# ---------- แถบเลือกช่วงเวลา (สองหัวจับ) ----------
+class RangeSlider(tk.Canvas):
+    """ลากหัวซ้าย = จุดเริ่ม หัวขวา = จุดจบ คลิกบนรางเพื่อย้ายหัวที่ใกล้ที่สุด"""
+
+    MIN_GAP = 0.1  # วินาที
+
+    def __init__(self, master, on_change, bg):
+        super().__init__(master, height=S(34), bg=bg, bd=0, highlightthickness=0, cursor="hand2")
+        self.on_change = on_change
+        self.total = 1.0
+        self.lo, self.hi = 0.0, 1.0
+        self.pad = S(12)
+        self.grab = None
+        w = S(6)
+        self.track = self.create_line(0, 0, 0, 0, width=w, capstyle="round", fill=LINE)
+        self.sel = self.create_line(0, 0, 0, 0, width=w, capstyle="round", fill=ACCENT)
+        r = S(9)
+        self.knobs = [self.create_oval(0, 0, 0, 0, fill=CARD, outline=ACCENT, width=S(3)) for _ in range(2)]
+        self.r = r
+        self.bind("<Configure>", lambda _e: self.draw())
+        self.bind("<Button-1>", self.press)
+        self.bind("<B1-Motion>", self.motion)
+        self.bind("<ButtonRelease-1>", lambda _e: self.release())
+
+    def set(self, total: float, lo: float, hi: float):
+        self.total = max(total, 1.0)
+        self.lo, self.hi = lo, hi
+        self.draw()
+
+    def x_of(self, sec: float) -> float:
+        span = max(self.winfo_width() - 2 * self.pad, 1)
+        return self.pad + span * sec / self.total
+
+    def sec_of(self, x: float) -> float:
+        span = max(self.winfo_width() - 2 * self.pad, 1)
+        return min(max((x - self.pad) / span * self.total, 0.0), self.total)
+
+    def draw(self):
+        y = self.winfo_height() / 2
+        x0, x1 = self.x_of(self.lo), self.x_of(self.hi)
+        self.coords(self.track, self.pad, y, self.winfo_width() - self.pad, y)
+        self.coords(self.sel, x0, y, x1, y)
+        for k, x in zip(self.knobs, (x0, x1)):
+            self.coords(k, x - self.r, y - self.r, x + self.r, y + self.r)
+
+    def press(self, e):
+        # หัวที่ใกล้กว่าคือหัวที่จับ (ถ้าซ้อนกันอยู่ ดูว่าคลิกไปทางไหน)
+        d0, d1 = abs(e.x - self.x_of(self.lo)), abs(e.x - self.x_of(self.hi))
+        if abs(d0 - d1) < 1:
+            self.grab = 0 if e.x < self.x_of(self.lo) else 1
+        else:
+            self.grab = 0 if d0 < d1 else 1
+        self.motion(e)
+
+    def motion(self, e):
+        if self.grab is None:
+            return
+        s = round(self.sec_of(e.x), 1)
+        gap = min(self.MIN_GAP, self.total)
+        if self.grab == 0:
+            self.lo = min(s, self.hi - gap)
+        else:
+            self.hi = max(s, self.lo + gap)
+        self.lo, self.hi = max(self.lo, 0.0), min(self.hi, self.total)
+        self.draw()
+        self.on_change(self.lo, self.hi)
+
+    def release(self):
+        self.grab = None
+
+
+# ---------- แถวตัวเลือก ----------
+class OptionRow(tk.Frame):
+    # กรอบเหลี่ยมของ Tk: CTkFrame มุมโค้งต้องวาดใหม่ทุกครั้งที่ขยายหน้าต่าง แถวละ ~3ms
+    def __init__(self, master, opt: dict, tab: str, on_pick):
+        super().__init__(master, bg=CARD, bd=0, highlightthickness=S(2), highlightbackground=LINE, highlightcolor=LINE)
+        self.opt = opt
+        self.tab = tab
+        sep = "\n" if "\n" in opt["detail"] else "   "  # คำอธิบายหลายบรรทัด: ชื่อโมเดลอยู่บรรทัดแรก
+        line = (f"{opt['tag']}{sep}" if opt.get("tag") else "") + opt["detail"]
+        self.dot = L(self, "○", 16, color=MUTED, bg=CARD, width=2)
+        self.main = L(self, opt["main"], 15, "bold", color=TEXT, bg=CARD, anchor="w")
+        self.size = L(self, opt.get("size", ""), 12, bg=CARD)
+        if TILES:  # การ์ด: บรรทัดบน ชื่อ+ขนาด บรรทัดล่าง รายละเอียด
+            self.grid_columnconfigure(1, weight=1)
+            self.dot.grid(row=0, column=0, padx=(S(12), S(4)), pady=(S(12), 0))
+            self.main.configure(font=TF(17, "bold"))
+            self.main.grid(row=0, column=1, sticky="w", pady=(S(12), 0))
+            self.size.grid(row=0, column=2, padx=S(14), pady=(S(12), 0))
+            self.sub = L(self, line, 12, bg=CARD, anchor="w", justify="left", wraplength=S(270))
+            self.sub.grid(row=1, column=1, columnspan=2, sticky="w", pady=(S(2), S(12)), padx=(0, S(10)))
+        else:
+            self.grid_columnconfigure(2, weight=1)
+            self.dot.grid(row=0, column=0, padx=(S(14), S(6)), pady=S(11))
+            self.main.grid(row=0, column=1, sticky="w")
+            self.grid_columnconfigure(1, minsize=S(76))
+            self.sub = L(self, line, 12, bg=CARD, anchor="w")
+            self.sub.grid(row=0, column=2, sticky="w", padx=(S(6), 0))
+            self.size.grid(row=0, column=3, padx=S(14))
+        self.labels = (self.dot, self.main, self.sub, self.size)
+        self.frac = 1.0
+        for w in (self,) + self.labels:
+            w.bind("<Button-1>", lambda _e: on_pick(self))
+
+    def set_detail(self, detail: str):
+        self.opt["detail"] = detail
+        sep = "\n" if "\n" in detail else "   "
+        self.sub.configure(text=(f"{self.opt['tag']}{sep}" if self.opt.get("tag") else "") + detail)
+
+    def set_selected(self, on: bool):
+        bg = CARD_SEL if on else CARD
+        line = ACCENT if on else LINE
+        self.configure(bg=bg, highlightbackground=line, highlightcolor=line)
+        for w in self.labels:
+            w.configure(bg=bg)
+        self.dot.configure(text="●" if on else "○", fg=ACCENT if on else MUTED)
+
+    def set_fraction(self, frac: float):
+        """ตัดช่วง: ขนาดไฟล์โดยประมาณตามสัดส่วนเวลาที่เลือก"""
+        b = self.opt.get("bytes")
+        if not b or abs(frac - self.frac) < 1e-9:
+            return
+        self.frac = frac
+        self.size.configure(text=self.opt.get("size", "") if frac >= 1 else "~ " + human_size(b * frac))
+
+
+# ---------- หน้าต่างฟังผลการแยกเสียง ----------
+def load_pcm(ffmpeg: str, path: str, sr: int = 44100):
+    """ถอดเสียงเป็นสเตอริโอ 16 บิต (n, 2) ไว้เล่นพร้อมกันหลายแทร็ก"""
+    import numpy as np
+
+    no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    r = subprocess.run([ffmpeg, "-v", "quiet", "-i", path, "-ac", "2", "-ar", str(sr), "-f", "s16le", "-"],
+                       capture_output=True, creationflags=no_win)
+    a = np.frombuffer(r.stdout, dtype=np.int16)
+    return a[: a.size // 2 * 2].reshape(-1, 2)
+
+
+def pcm_peaks(a, n: int = 1600):
+    """ความดังเป็นช่วง ๆ ไว้วาดเส้นเสียง"""
+    import numpy as np
+
+    if len(a) < n:
+        return np.zeros(n, dtype=np.float32)
+    m = np.abs(a).max(axis=1).astype(np.float32)
+    k = m.size // n
+    return m[: k * n].reshape(n, k).max(axis=1)
+
+
+def blend(c1: str, c2: str, t: float) -> str:
+    """ผสมสี c1 กับ c2 (t = สัดส่วนของ c2)"""
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
+def hear_text(v: int, m: int) -> str:
+    if v < 3 and m < 3:
+        return T("เงียบ")
+    if v >= 97 and m >= 97:
+        return T("ต้นฉบับ")
+    if m < 3:
+        return T("เสียงร้องอย่างเดียว")
+    if v < 3:
+        return T("ดนตรีอย่างเดียว (คาราโอเกะ)")
+    return T("เสียงร้อง {v}% · ดนตรี {m}%", v=v, m=m)
+
+
+class StepWedge(tk.Canvas):
+    """แถบปรับเสียงทรงเนิน: แท่งสูงขึ้นทีละขั้นไปทางขวา คลิก/ลาก/ล้อเมาส์/ลูกศร"""
+
+    def __init__(self, master, value, color, on_change, w=220, h=44, n=14, bg=None):
+        super().__init__(master, width=S(w), height=S(h), bg=bg or CARD, bd=0, highlightthickness=0,
+                         cursor="hand2", takefocus=1)
+        self.n, self.value, self.color, self.on_change = n, int(value), color, on_change
+        W, H, pad, gap = S(w), S(h), S(2), max(S(3), 2)
+        bw = (W - 2 * pad - gap * (n - 1)) / n
+        self.pad, self.W = pad, W
+        self.bars = []
+        for i in range(n):
+            x0 = pad + i * (bw + gap)
+            bh = (H - 2 * pad) * (i + 1) / n
+            self.bars.append(self.create_rectangle(x0, H - pad - bh, x0 + bw, H - pad, width=0))
+        self.bind("<Button-1>", self.press)
+        self.bind("<B1-Motion>", self.press)
+        self.bind("<Left>", lambda _e: self.set(self.value - 5))
+        self.bind("<Right>", lambda _e: self.set(self.value + 5))
+        self.bind("<MouseWheel>", lambda e: (self.set(self.value + (5 if e.delta > 0 else -5)), "break")[1])
+        self.paint()
+
+    def press(self, e):
+        self.focus_set()
+        frac = (e.x - self.pad) / max(self.W - 2 * self.pad, 1)
+        self.set(round(min(max(frac, 0.0), 1.0) * 100))
+
+    def set(self, v, notify: bool = True):
+        v = int(min(max(v, 0), 100))
+        if v == self.value:
+            return
+        self.value = v
+        self.paint()
+        if notify:
+            self.on_change(v)
+
+    def paint(self):
+        lit = round(self.value / 100 * self.n)
+        for i, b in enumerate(self.bars):
+            self.itemconfigure(b, fill=self.color if i < lit else LINE2)
+
+
+class MixWave(tk.Canvas):
+    """เส้นเสียงรวมสองสี: ดนตรีอยู่ล่าง เสียงร้องซ้อนบน สูงตามความดังที่ตั้งไว้
+    มีกรอบเลือกช่วง: ลากขอบซ้าย/ขวาเพื่อเลือกส่วนที่จะเอา (นอกกรอบจะจางลง)  คลิกที่อื่น = ข้ามไปตรงนั้น"""
+
+    GRAB = 9  # ระยะ (px) รอบขอบกรอบที่ถือว่าจับขอบ
+
+    def __init__(self, master, layers, on_click, on_select=None, min_gap=0.02, height=110, bg=None):
+        """layers = [(คีย์, peaks, สี), ...] เรียงจากชั้นล่างขึ้นบน"""
+        bg = bg or BG
+        super().__init__(master, height=S(height), bg=bg, bd=0, highlightthickness=0, cursor="hand2")
+        top = max([float(p.max()) for _k, p, _c in layers] + [1.0])
+        self.order = [k for k, _p, _c in layers]
+        self.src = {k: p / top for k, p, _c in layers}
+        self.gain = {k: 1.0 for k in self.order}
+        # สี: เล่นไปแล้ว / ยังไม่เล่น / อยู่นอกกรอบ
+        self.cols = {k: (c, blend(c, bg, 0.62), blend(c, bg, 0.88)) for k, _p, c in layers}
+        self.items: dict[str, list] = {k: [] for k in self.order}
+        self.amps: dict = {}
+        self.frac, self.step, self.head = 0.0, S(3), None
+        self.sel = [0.0, 1.0]
+        self.min_gap = min_gap
+        self.on_click, self.on_select = on_click, on_select
+        self.grab = None
+        self.state: list = []  # สีปัจจุบันของแต่ละแท่ง (ไว้เปลี่ยนเฉพาะแท่งที่สีเปลี่ยน)
+        self.bind("<Configure>", lambda _e: self.build())
+        self.bind("<Button-1>", self.press)
+        self.bind("<B1-Motion>", self.drag)
+        self.bind("<ButtonRelease-1>", lambda _e: setattr(self, "grab", None))
+        self.bind("<Motion>", self.hover)
+
+    def build(self):
+        import numpy as np
+
+        self.delete("all")
+        w, h = self.winfo_width(), self.winfo_height()
+        n = max(w // self.step, 1)
+        for k in self.order:
+            edges = (np.arange(n) * len(self.src[k]) / n).astype(int)
+            self.amps[k] = np.maximum.reduceat(self.src[k], edges)
+            self.items[k] = [self.create_line(0, 0, 0, 0, width=max(S(2), 1)) for _ in range(n)]
+        self.state = [None] * n
+        self.head = self.create_line(0, 0, 0, h, width=S(2), fill=TEXT)
+        # กรอบ: เส้นบน/ล่าง + ขอบจับซ้าย/ขวา
+        lw = max(S(2), 2)
+        self.f_top = self.create_line(0, 0, 0, 0, width=lw, fill=TEXT)
+        self.f_bot = self.create_line(0, 0, 0, 0, width=lw, fill=TEXT)
+        self.h_left = self.create_rectangle(0, 0, 0, 0, fill=TEXT, outline="")
+        self.h_right = self.create_rectangle(0, 0, 0, 0, fill=TEXT, outline="")
+        self.g_left = [self.create_line(0, 0, 0, 0, fill=BG) for _ in range(2)]
+        self.g_right = [self.create_line(0, 0, 0, 0, fill=BG) for _ in range(2)]
+        self.heights()
+        self.draw_frame()
+        self.paint(self.frac)
+
+    def set_gains(self, gains: dict):
+        self.gain = dict(gains)
+        self.heights()
+
+    def heights(self):
+        mid = self.winfo_height() / 2
+        for k, items in self.items.items():
+            g = self.gain[k]
+            for i, (it, a) in enumerate(zip(items, self.amps.get(k, []))):
+                half = max(float(a) * g * (mid - 4), 0.5)
+                x = i * self.step + 1
+                self.coords(it, x, mid - half, x, mid + half)
+
+    def draw_frame(self):
+        if self.head is None:
+            return
+        w, h = self.winfo_width(), self.winfo_height()
+        hw = S(7)
+        x0, x1 = self.sel[0] * w, self.sel[1] * w
+        self.coords(self.f_top, x0, 1, x1, 1)
+        self.coords(self.f_bot, x0, h - 1, x1, h - 1)
+        # ขอบซ้ายอยู่ด้านในกรอบ ขอบขวาก็อยู่ด้านใน (ไม่ล้นหน้าจอตอนอยู่สุดขอบ)
+        self.coords(self.h_left, x0, 0, x0 + hw, h)
+        self.coords(self.h_right, x1 - hw, 0, x1, h)
+        for g, xc in ((self.g_left, x0 + hw / 2), (self.g_right, x1 - hw / 2)):
+            for j, dx in enumerate((-1.5, 1.5)):
+                self.coords(g[j], xc + dx, h / 2 - S(6), xc + dx, h / 2 + S(6))
+
+    def paint(self, frac: float):
+        self.frac = frac
+        n = len(self.items[self.order[0]])
+        if not n:
+            return
+        lo, hi = self.sel
+        cut = frac * n
+        for i in range(n):
+            f = (i + 0.5) / n
+            st = 2 if f < lo or f > hi else 0 if i < cut else 1
+            if self.state[i] != st:
+                self.state[i] = st
+                for k, items in self.items.items():
+                    self.itemconfigure(items[i], fill=self.cols[k][st])
+        x = frac * self.winfo_width()
+        self.coords(self.head, x, 0, x, self.winfo_height())
+
+    def set_selection(self, lo: float, hi: float):
+        self.sel = [lo, hi]
+        self.draw_frame()
+        self.paint(self.frac)
+
+    # ----- เมาส์ -----
+    def edge_at(self, x: float):
+        w = max(self.winfo_width(), 1)
+        d0, d1 = abs(x - self.sel[0] * w - S(3)), abs(x - self.sel[1] * w + S(3))
+        if min(d0, d1) > S(self.GRAB):
+            return None
+        return 0 if d0 <= d1 else 1
+
+    def hover(self, e):
+        self.configure(cursor="sb_h_double_arrow" if self.edge_at(e.x) is not None else "hand2")
+
+    def press(self, e):
+        self.grab = self.edge_at(e.x)
+        if self.grab is None:
+            self.on_click(min(max(e.x / max(self.winfo_width(), 1), 0.0), 1.0))
+
+    def drag(self, e):
+        if self.grab is None:
+            return
+        f = min(max(e.x / max(self.winfo_width(), 1), 0.0), 1.0)
+        lo, hi = self.sel
+        if self.grab == 0:
+            lo = min(f, hi - self.min_gap)
+        else:
+            hi = max(f, lo + self.min_gap)
+        self.set_selection(max(lo, 0.0), min(hi, 1.0))
+        if self.on_select:
+            self.on_select(*self.sel)
+
+
+class Player(ctk.CTkToplevel):
+    """ฟังผลการแยก: เล่นเสียงร้องกับดนตรีพร้อมกัน ปรับความดังแยกกัน แล้วเลือกบันทึก"""
+
+    ORDER = ("vocals", "backing", "music")  # backing = เสียงประสาน (มีเมื่อเปิด "แยกเสียงร้องหลักกับเสียงประสาน")
+    NAMES = {"vocals": "เสียงร้อง", "backing": "เสียงประสาน", "music": "ดนตรี"}
+    SHORT = {"vocals": "ร้อง", "backing": "ประสาน", "music": "ดนตรี"}  # ใช้ในชื่อไฟล์มิกซ์
+    PRESETS = (("ต้นฉบับ", {"vocals": 100, "backing": 100, "music": 100}),
+               ("เสียงร้อง", {"vocals": 100, "backing": 100, "music": 0}),
+               ("ดนตรี", {"vocals": 0, "backing": 0, "music": 100}),
+               ("ร้องตาม", {"vocals": 25, "backing": 100, "music": 100}),
+               ("คาราโอเกะ", {"vocals": 0, "backing": 100, "music": 100}))
+    FORMATS = ("MP3", "WAV", "FLAC")
+    SR = 44100
+
+    def __init__(self, app, base: str, files: dict, pcm: dict, peaks: dict, duration: float, temp_dir: str):
+        super().__init__(fg_color=BG)
+        os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+        import pygame
+
+        self.pg = pygame
+        got = pygame.mixer.get_init()
+        if got and (got[0] != self.SR or got[2] != 2):
+            pygame.mixer.quit()
+            got = None
+        if not got:
+            pygame.mixer.init(frequency=self.SR, size=-16, channels=2, buffer=2048)
+        self.KEYS = tuple(k for k in self.ORDER if k in files)
+        self.color = {"vocals": ACCENT, "backing": blend(ACCENT, MUSIC, 0.5), "music": MUSIC}
+        # ไม่มีเสียงประสาน: ปุ่มลัดคาราโอเกะซ้ำกับ "ดนตรี" ไม่ต้องแสดง
+        self.presets = [p for p in self.PRESETS if "backing" in self.KEYS or p[0] != "คาราโอเกะ"]
+        self.chans = {k: pygame.mixer.Channel(i) for i, k in enumerate(self.KEYS)}
+        self.app, self.base, self.files, self.pcm, self.temp_dir = app, base, files, pcm, temp_dir
+        self.total = max(duration, 0.1)
+        self.level = {k: 100 for k in self.KEYS}
+        self.muted = {k: False for k in self.KEYS}
+        self.solo = {k: False for k in self.KEYS}
+        self.fmt = app.sep_format if app.sep_format in self.FORMATS else "MP3"
+        self.mvol = app.volume
+        self.unmuted = app.volume or 40
+        self.playing, self.base_pos, self.t0 = False, 0.0, 0.0
+        self.saved, self.saving = False, None
+
+        self.folder = app.sep_folder
+        self.chip_on: dict = {}
+        self.title(T("ผลการแยกเสียง"))
+        if ICON_FILE.exists():  # CTkToplevel ตั้งไอคอนของตัวเองหลังเปิด 200 ms จึงตั้งทับทีหลัง
+            self.after(250, lambda: self.iconbitmap(str(ICON_FILE)))
+        self.geometry("880x800")
+        self.minsize(760, 790)
+        self.transient(app)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+
+        # หัว
+        head = Box(self, bg=CARD)
+        head.pack(fill="x")
+        hi = Box(head, bg=CARD)
+        hi.pack(fill="x", padx=S(24), pady=S(14))
+        L(hi, T("ผลการแยกเสียง"), 12, "bold", bg=CARD, anchor="w").pack(fill="x")
+        L(hi, base, 17, "bold", color=TEXT, bg=CARD, anchor="w", justify="left", wraplength=S(820)).pack(
+            fill="x", pady=(S(2), 0))
+        Rule(self, LINE2).pack(fill="x")
+
+        # ท้าย: ปุ่ม
+        foot = Box(self, bg=CARD)
+        foot.pack(side="bottom", fill="x")
+        Rule(foot, LINE2).pack(fill="x")
+        fi = Box(foot, bg=CARD)
+        fi.pack(fill="x", padx=S(24), pady=S(12))
+        ctk.CTkButton(fi, text=T("ปิด"), width=90, height=42, corner_radius=21, fg_color=LINE, hover_color=LINE2,
+                      text_color=TEXT, font=F(14), command=self.close).pack(side="right")
+        self.save_btn = ctk.CTkButton(
+            fi, text=T("บันทึกไฟล์ที่เลือก"), width=180, height=42, corner_radius=21, fg_color=ACCENT,
+            hover_color=ACCENT_HOVER, text_color=ON_ACCENT, text_color_disabled=ON_ACCENT, font=F(14, "bold"),
+            command=self.save)
+        self.save_btn.pack(side="right", padx=(0, S(8)))
+        self.msg = L(fi, T("ยังไม่ได้บันทึก"), 12, bg=CARD, anchor="w")
+        self.msg.pack(side="left", fill="x", expand=True)
+
+        body = Box(self)
+        body.pack(fill="both", expand=True, padx=S(24), pady=(S(16), S(4)))
+
+        # ===== การ์ด 1: ฟัง =====
+        hd, c1 = self.card(body, T("ฟังเทียบ"))
+        self.sel = (0.0, self.total)  # ช่วงที่เลือก (วินาที)
+        self.time_lbl = L(hd, "", 12, bg=CARD, anchor="e")
+        self.time_lbl.pack(side="right")
+        self.play_btn = tk.Canvas(c1, width=S(56), height=S(56), bg=CARD, bd=0, highlightthickness=0, cursor="hand2")
+        self.play_btn.pack(side="left", padx=(0, S(16)))
+        self.play_btn.bind("<Button-1>", lambda _e: self.toggle())
+        self.play_btn.bind("<Enter>", lambda _e: self.draw_play(True))
+        self.play_btn.bind("<Leave>", lambda _e: self.draw_play(False))
+        self.draw_play()
+        right = Box(c1, bg=CARD)
+        right.pack(side="left", fill="x", expand=True)
+        self.hear = L(right, "", 15, "bold", color=TEXT, bg=CARD, anchor="w")
+        self.hear.pack(fill="x")
+        box = tk.Frame(right, bg=BG, bd=0, highlightthickness=1, highlightbackground=LINE2, highlightcolor=LINE2)
+        box.pack(fill="x", pady=(S(6), 0))
+        layers = [(k, peaks[k], self.color[k]) for k in reversed(self.KEYS)]  # ดนตรีอยู่ล่างสุด เสียงร้องบนสุด
+        self.wave = MixWave(box, layers, self.jump, on_select=self.on_select,
+                            min_gap=min(0.5 / self.total, 0.5), height=84, bg=BG)
+        self.wave.pack(fill="x", padx=S(8), pady=(S(8), S(2)))
+        Rule(box, LINE).pack(fill="x", padx=S(8))
+        self.ruler = tk.Canvas(box, height=S(18), bg=BG, bd=0, highlightthickness=0)
+        self.ruler.pack(fill="x", padx=S(8), pady=(0, S(4)))
+        self.ruler.bind("<Configure>", lambda _e: self.draw_ruler())
+        srow = Box(right, bg=CARD)
+        srow.pack(fill="x", pady=(S(6), 0))
+        self.sel_lbl = L(srow, "", 12, color=TEXT, bg=CARD, anchor="w")
+        self.sel_lbl.pack(side="left")
+        self.sel_reset = ctk.CTkButton(srow, text=T("เลือกทั้งเพลง"), width=10, height=24, corner_radius=12,
+                                       font=F(11), fg_color=LINE, hover_color=LINE2, text_color=TEXT, bg_color=CARD,
+                                       command=lambda: self.set_sel(0.0, self.total))
+        L(srow, T("ลากขอบซ้าย/ขวาของกรอบเพื่อเลือกช่วงที่จะเอา"), 11, bg=CARD, anchor="e").pack(side="right")
+        self.show_sel()
+
+        # ===== การ์ด 2: ปรับเสียง =====
+        hd, c2 = self.card(body, T("ปรับเสียง"))
+        self.master_pct = L(hd, "", 12, bg=CARD, width=5, anchor="e")
+        self.master_pct.pack(side="right")
+        self.mwedge = StepWedge(hd, self.mvol, ACCENT, self.set_master, w=120, h=24, n=10, bg=CARD)
+        self.mwedge.pack(side="right", padx=(S(6), 0))
+        self.spk = tk.Canvas(hd, width=S(24), height=S(20), bg=CARD, bd=0, highlightthickness=0, cursor="hand2")
+        self.spk.pack(side="right")
+        self.spk.bind("<Button-1>", lambda _e: self.mute_all())
+        L(hd, T("เสียงรวม"), 12, bg=CARD).pack(side="right", padx=(0, S(8)))
+
+        chans = Box(c2, bg=CARD)
+        chans.pack(fill="x")
+        nk = len(self.KEYS)
+        chans.grid_columnconfigure(tuple(range(0, nk * 2, 2)), weight=1, uniform="c")
+        for i in range(1, nk):
+            Rule(chans, LINE, vertical=True).grid(row=0, column=i * 2 - 1, sticky="ns", padx=S(16))
+        self.wedges, self.pct, self.ms = {}, {}, {}
+        for i, k in enumerate(self.KEYS):
+            color = self.color[k]
+            col = Box(chans, bg=CARD)
+            col.grid(row=0, column=i * 2, sticky="nsew")
+            top = Box(col, bg=CARD)
+            top.pack(fill="x")
+            dot = tk.Canvas(top, width=S(12), height=S(12), bg=CARD, bd=0, highlightthickness=0)
+            dot.create_oval(1, 1, S(11), S(11), fill=color, outline=color)
+            dot.pack(side="left")
+            L(top, T(self.NAMES[k]), 14, "bold", color=TEXT, bg=CARD).pack(side="left", padx=(S(8), 0))
+            for kind, txt in (("solo", "S"), ("mute", "M")):
+                b = ctk.CTkButton(top, text=txt, width=32, height=26, corner_radius=13, font=F(11, "bold"),
+                                  border_width=1, border_color=LINE2, fg_color=CARD, hover_color=CARD_SEL,
+                                  text_color=MUTED, bg_color=CARD,
+                                  command=lambda k=k, kind=kind: self.toggle_ms(k, kind))
+                b.pack(side="right", padx=(S(6), 0))
+                self.ms[(k, kind)] = b
+            row = Box(col, bg=CARD)
+            row.pack(fill="x", pady=(S(10), 0))
+            self.pct[k] = L(row, "", 22 if nk == 2 else 18, "bold", color=TEXT, bg=CARD, width=5, anchor="e")
+            self.pct[k].pack(side="right")
+            self.wedges[k] = StepWedge(row, 100, color, lambda v, k=k: self.set_level(k, v),
+                                       w=230 if nk == 2 else 150, h=46, n=14 if nk == 2 else 10, bg=CARD)
+            self.wedges[k].pack(side="left")
+        Rule(c2, LINE).pack(fill="x", pady=S(12))
+        pre = Box(c2, bg=CARD)
+        pre.pack(fill="x")
+        L(pre, T("ปุ่มลัด"), 12, bg=CARD).pack(side="left", padx=(0, S(10)))
+        self.chips = []
+        for label, lv in self.presets:
+            ch = ctk.CTkButton(pre, text=T(label), width=10, height=30, corner_radius=15, font=F(12), border_width=1,
+                               border_color=LINE2, fg_color=CARD, hover_color=CARD_SEL, text_color=TEXT,
+                               bg_color=CARD, command=lambda lv=lv: self.preset(lv))
+            ch.pack(side="left", padx=(0, S(6)))
+            self.chips.append((ch, lv))
+
+        # ===== การ์ด 3: บันทึก =====
+        hd, c3 = self.card(body, T("บันทึก"))
+        picks = Box(c3, bg=CARD)
+        picks.pack(fill="x")
+        self.keep = {}
+        # เลือกชนิดไฟล์ (ผลแยกเก็บไว้แบบไม่เสียคุณภาพ แปลงตอนบันทึก)
+        fseg = ctk.CTkFrame(hd, fg_color=BG, corner_radius=14, border_width=0, bg_color=CARD)
+        fseg.pack(side="right")
+        self.fmt_btns = {}
+        for f in self.FORMATS:
+            b = ctk.CTkButton(fseg, text=f, width=58, height=26, corner_radius=12, font=F(12, "bold"),
+                              command=lambda f=f: self.set_format(f))
+            b.pack(side="left", padx=2, pady=2)
+            self.fmt_btns[f] = b
+        L(hd, T("ชนิดไฟล์"), 12, bg=CARD).pack(side="right", padx=(0, S(8)))
+        self.paint_format()
+        for key, on in [(k, True) for k in self.KEYS] + [("mix", False)]:
+            label = T("แบบที่ปรับไว้") if key == "mix" else T(self.NAMES[key])
+            var = tk.BooleanVar(value=on)
+            chk = ctk.CTkCheckBox(
+                picks, text=label, variable=var, font=F(13), text_color=TEXT, width=10, checkbox_width=20,
+                checkbox_height=20, corner_radius=6, border_width=2, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                border_color=LINE2, checkmark_color=ON_ACCENT, bg_color=CARD)
+            chk.pack(side="left", padx=(0, S(16)))
+            self.keep[key] = (var, chk)
+        Rule(c3, LINE).pack(fill="x", pady=S(12))
+        loc = Box(c3, bg=CARD)
+        loc.pack(fill="x")
+        small = dict(width=64, height=30, corner_radius=15, fg_color=LINE, hover_color=LINE2, text_color=TEXT,
+                     font=F(12), bg_color=CARD)
+        ctk.CTkButton(loc, text=T("เปิด"), command=self.open_folder, **small).pack(side="right", padx=(S(6), 0))
+        ctk.CTkButton(loc, text=T("เปลี่ยน"), command=self.pick_folder, **small).pack(side="right")
+        L(loc, T("บันทึกที่"), 12, "bold", color=TEXT, bg=CARD).pack(side="left", padx=(0, S(10)))
+        self.folder_lbl = L(loc, app.short_path(self.folder, 70), 12, bg=CARD, anchor="w")
+        self.folder_lbl.pack(side="left", fill="x", expand=True)
+
+        self.bind("<space>", lambda _e: self.toggle())
+        self.set_master(self.mvol)
+        self.refresh()
+        self.after(120, self.tick)
+        self.after(100, self.focus_force)
+
+    # ----- ช่วงที่เลือก -----
+    def full_sel(self) -> bool:
+        return self.sel[0] <= 0.001 and self.sel[1] >= self.total - 0.001
+
+    def show_sel(self):
+        lo, hi = self.sel
+        if self.full_sel():
+            self.sel_lbl.configure(text=T("ช่วงที่เลือก: ทั้งเพลง ({c})", c=clock_ms(self.total)))
+            self.sel_reset.pack_forget()
+        else:
+            self.sel_lbl.configure(text=T("ช่วงที่เลือก {a} – {b}  ({c})", a=clock_ms(lo), b=clock_ms(hi),
+                                          c=clock_ms(hi - lo)))
+            if not self.sel_reset.winfo_manager():
+                self.sel_reset.pack(side="left", padx=(S(10), 0))
+
+    def on_select(self, lo: float, hi: float):
+        """ลากขอบกรอบ: ตำแหน่งเล่นที่หลุดนอกกรอบกลับมาเริ่มที่ขอบซ้าย"""
+        self.sel = (lo * self.total, hi * self.total)
+        self.show_sel()
+        pos = self.position()
+        if not (self.sel[0] <= pos <= self.sel[1]):
+            if self.playing:
+                self.start(self.sel[0])
+            else:
+                self.base_pos = self.sel[0]
+            self.tick(once=True)
+
+    def set_sel(self, lo: float, hi: float):
+        self.wave.set_selection(lo / self.total, hi / self.total)
+        self.on_select(lo / self.total, hi / self.total)
+
+    def draw_ruler(self):
+        """ขีดบอกเวลาใต้เส้นเสียง (ระยะห่างเลือกให้มีราว 6-10 ขีด)"""
+        c = self.ruler
+        c.delete("all")
+        w = c.winfo_width()
+        if w < 10:
+            return
+        step = next((t for t in (1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if self.total / t <= 10), 1200)
+        t = 0
+        while t <= self.total + 1e-6:
+            x = t / self.total * (w - 1)
+            c.create_line(x, 0, x, S(4), fill=LINE2)
+            anchor = "nw" if t == 0 else "n"
+            if self.total - t < step * 0.6 and t:  # ขีดสุดท้ายชิดขวาจะล้น: ข้ามไป ใช้เวลาจบแทน
+                break
+            c.create_text(x, S(4), text=clock(t), anchor=anchor, fill=MUTED, font=TF(10))
+            t += step
+        c.create_line(w - 1, 0, w - 1, S(4), fill=LINE2)
+        c.create_text(w - 1, S(4), text=clock(self.total), anchor="ne", fill=MUTED, font=TF(10))
+
+    def card(self, parent, title: str):
+        """กรอบมุมมน: หัวข้อเล็ก + เส้นคั่น + เนื้อหา  คืน (แถวหัวข้อ, ที่ใส่เนื้อหา)"""
+        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16, border_width=1, border_color=LINE, bg_color=BG)
+        f.pack(fill="x", pady=(0, S(12)))
+        hd = Box(f, bg=CARD)
+        hd.pack(fill="x", padx=S(18), pady=(S(10), S(8)))
+        L(hd, title, 13, "bold", color=TEXT, bg=CARD, anchor="w").pack(side="left")
+        Rule(f, LINE).pack(fill="x", padx=S(2))
+        inner = Box(f, bg=CARD)
+        inner.pack(fill="x", padx=S(18), pady=(S(14), S(16)))
+        return hd, inner
+
+    def set_format(self, f: str):
+        self.fmt = f
+        self.app.sep_format = f
+        self.app.save_cfg()
+        self.paint_format()
+
+    def paint_format(self):
+        for f, b in self.fmt_btns.items():
+            on = f == self.fmt
+            b.configure(fg_color=ACCENT if on else BG, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED)
+
+    def levels_text(self, short: bool = False) -> str:
+        """ระดับเสียงที่ได้ยินจริงของทุกส่วน เช่น "เสียงร้อง 25% · ดนตรี 100%" (short = ไว้ใส่ชื่อไฟล์)"""
+        if short:
+            return " ".join(f"{T(self.SHORT[k])}{round(self.gain(k) * 100)}" for k in self.KEYS)
+        return " · ".join(f"{T(self.NAMES[k])} {round(self.gain(k) * 100)}%" for k in self.KEYS)
+
+    def hear_label(self) -> str:
+        g = {k: round(self.gain(k) * 100) for k in self.KEYS}
+        if len(self.KEYS) == 2:
+            return hear_text(g["vocals"], g["music"])
+        if all(v < 3 for v in g.values()):
+            return T("เงียบ")
+        if all(v >= 97 for v in g.values()):
+            return T("ต้นฉบับ")
+        if g["vocals"] < 3 and g["backing"] >= 97 and g["music"] >= 97:
+            return T("คาราโอเกะ (เหลือเสียงประสาน)")
+        return self.levels_text()
+
+    def pick_folder(self):
+        d = filedialog.askdirectory(parent=self, initialdir=self.folder)
+        if d:
+            self.folder = d
+            self.app.sep_folder = d
+            self.app.save_cfg()
+            self.folder_lbl.configure(text=self.app.short_path(d, 70))
+
+    def open_folder(self):
+        p = Path(self.folder)
+        p.mkdir(parents=True, exist_ok=True)
+        os.startfile(p)
+
+    # ----- ความดัง -----
+    def gain(self, k: str) -> float:
+        if self.muted[k] or (any(self.solo.values()) and not self.solo[k]):
+            return 0.0
+        return self.level[k] / 100
+
+    def apply_volumes(self):
+        for k, ch in self.chans.items():
+            ch.set_volume(self.gain(k) * self.mvol / 100)
+
+    def refresh(self):
+        for k in self.KEYS:
+            self.wedges[k].set(self.level[k], notify=False)
+            self.pct[k].configure(text=f"{self.level[k]}%", fg=TEXT if self.gain(k) else MUTED)
+            for kind, on_bg, on_fg in (("mute", TEXT, CARD), ("solo", ACCENT, ON_ACCENT)):
+                on = (self.muted if kind == "mute" else self.solo)[k]
+                b = self.ms[(k, kind)]
+                if self.chip_on.get(b) != on:
+                    self.chip_on[b] = on
+                    b.configure(fg_color=on_bg if on else CARD, text_color=on_fg if on else MUTED,
+                                border_color=on_bg if on else LINE2, hover_color=on_bg if on else CARD_SEL)
+        plain = not any(self.muted.values()) and not any(self.solo.values())
+        for ch, lv in self.chips:
+            on = plain and all(self.level[k] == lv[k] for k in self.KEYS)
+            if self.chip_on.get(ch) != on:
+                self.chip_on[ch] = on
+                ch.configure(fg_color=ACCENT if on else CARD, text_color=ON_ACCENT if on else TEXT,
+                             border_color=ACCENT if on else LINE2, hover_color=ACCENT_HOVER if on else CARD_SEL)
+        self.hear.configure(text=T("ได้ยิน: ") + self.hear_label())
+        self.keep["mix"][1].configure(text=T("แบบที่ปรับไว้ ({parts})", parts=self.levels_text()))
+        self.wave.set_gains({k: self.gain(k) for k in self.KEYS})
+        self.apply_volumes()
+
+    def set_level(self, k: str, v: int):
+        self.level[k] = v
+        self.refresh()
+
+    def toggle_ms(self, k: str, kind: str):
+        d = self.muted if kind == "mute" else self.solo
+        d[k] = not d[k]
+        self.refresh()
+
+    def preset(self, lv: dict):
+        self.level = {k: lv[k] for k in self.KEYS}
+        self.muted = {k: False for k in self.KEYS}
+        self.solo = {k: False for k in self.KEYS}
+        self.refresh()
+
+    def set_master(self, v: int):
+        self.mvol = v
+        self.mwedge.set(v, notify=False)
+        self.master_pct.configure(text=f"{v}%")
+        self.draw_speaker(v)
+        self.apply_volumes()
+        self.app.volume = v
+        self.app.save_cfg()
+
+    def mute_all(self):
+        if self.mvol:
+            self.unmuted = self.mvol
+        self.set_master(0 if self.mvol else self.unmuted)
+
+    def draw_speaker(self, v: int):
+        c, k = self.spk, SCALE
+        c.delete("all")
+        col = TEXT if v else MUTED
+        c.create_polygon(2 * k, 7 * k, 6 * k, 7 * k, 11 * k, 2 * k, 11 * k, 18 * k, 6 * k, 13 * k, 2 * k, 13 * k,
+                         fill=col, outline=col)
+        if not v:
+            c.create_line(15 * k, 7 * k, 21 * k, 13 * k, fill=col, width=2 * k, capstyle="round")
+            c.create_line(21 * k, 7 * k, 15 * k, 13 * k, fill=col, width=2 * k, capstyle="round")
+            return
+        for r, on in ((7, v > 0), (11, v > 50)):
+            if on:
+                c.create_arc((7 - r) * k, (10 - r) * k, (7 + r) * k, (10 + r) * k, start=-45, extent=90,
+                             style="arc", outline=col, width=2 * k)
+
+    def draw_play(self, hover: bool | None = None):
+        c, z = self.play_btn, S(56)
+        if hover is not None:
+            self.play_hover = hover
+        c.delete("all")
+        c.create_oval(1, 1, z - 1, z - 1, fill=ACCENT_HOVER if getattr(self, "play_hover", False) else ACCENT, outline="")
+        m = z / 2
+        if getattr(self, "playing", False):
+            w, h = z * 0.08, z * 0.15
+            for dx in (-z * 0.09, z * 0.09):
+                c.create_rectangle(m + dx - w, m - h * 1.4, m + dx + w, m + h * 1.4, fill=ON_ACCENT, outline="")
+        else:
+            r = z * 0.17
+            c.create_polygon(m - r * 0.7, m - r * 1.15, m - r * 0.7, m + r * 1.15, m + r * 1.3, m,
+                             fill=ON_ACCENT, outline="")
+
+    # ----- เล่นเสียง: ทั้งสองแทร็กเล่นพร้อมกันคนละช่อง -----
+    def position(self) -> float:
+        if not self.playing:
+            return self.base_pos
+        return self.base_pos + time.monotonic() - self.t0
+
+    def start(self, at: float):
+        import numpy as np
+
+        for ch in self.chans.values():
+            ch.stop()
+        at = min(max(at, 0.0), self.total - 0.05)
+        i = int(at * self.SR)
+        sounds = {k: self.pg.sndarray.make_sound(np.ascontiguousarray(self.pcm[k][i:])) for k in self.KEYS}
+        self.apply_volumes()
+        for k in self.KEYS:
+            self.chans[k].play(sounds[k])
+        self.apply_volumes()
+        self.base_pos, self.t0, self.playing = at, time.monotonic(), True
+
+    def stop(self):
+        self.base_pos = self.position()
+        for ch in self.chans.values():
+            ch.stop()
+        self.playing = False
+
+    def toggle(self):
+        try:
+            if self.playing:
+                self.stop()
+            else:
+                lo, hi = self.sel
+                self.start(lo if not (lo <= self.base_pos < hi - 0.1) else self.base_pos)
+        except Exception as e:
+            self.time_lbl.configure(text=T("เล่นไม่ได้: {e}", e=e), fg=BAD)
+        self.draw_play()
+        self.tick(once=True)
+
+    def jump(self, frac: float):
+        at = min(max(frac * self.total, self.sel[0]), self.sel[1])  # คลิกนอกกรอบ = ไปที่ขอบกรอบ
+        try:
+            if self.playing:
+                self.start(at)
+            else:
+                self.base_pos = at
+        except Exception as e:
+            self.time_lbl.configure(text=T("เล่นไม่ได้: {e}", e=e), fg=BAD)
+        self.tick(once=True)
+
+    def tick(self, once: bool = False):
+        if not self.winfo_exists():
+            return
+        pos = self.position()
+        if self.playing and (pos >= self.sel[1] or not any(ch.get_busy() for ch in self.chans.values())):
+            self.stop()  # เล่นถึงขอบขวาของกรอบ: หยุด แล้วกลับไปขอบซ้าย
+            self.base_pos = pos = self.sel[0]
+            self.draw_play()
+        self.wave.paint(min(pos / self.total, 1.0))
+        self.time_lbl.configure(text=f"{clock(pos)} / {clock(self.total)}", fg=MUTED)
+        if self.saving and not self.saving.is_alive():
+            self.saving = None
+            self.save_done()
+        if not once:
+            self.after(100, self.tick)
+
+    # ----- บันทึก / ปิด -----
+    def save(self):
+        picks = [k for k in self.KEYS + ("mix",) if self.keep[k][0].get()]
+        if not picks:
+            self.msg.configure(text=T("ติ๊กเลือกอย่างน้อย 1 อย่างก่อน"), fg=BAD)
+            return
+        gains = {k: self.gain(k) for k in self.KEYS}
+        if "mix" in picks and not any(gains.values()):
+            self.msg.configure(text=T("แบบที่ปรับไว้ตอนนี้เงียบทั้งหมด เพิ่มเสียงก่อนแล้วค่อยบันทึก"), fg=BAD)
+            return
+        self.save_btn.configure(state="disabled", text=T("กำลังบันทึก…"))
+        self.msg.configure(text=T("กำลังบันทึก…"), fg=MUTED)
+        self.result: tuple = ()
+        cut = None if self.full_sel() else self.sel
+        self.saving = threading.Thread(target=self.save_worker, args=(picks, gains, self.levels_text(True), cut),
+                                       daemon=True)
+        self.saving.start()
+
+    def save_worker(self, picks, gains, mix_name, cut=None):
+        folder = Path(self.folder)
+        ext = self.fmt.lower()
+        codec = {"mp3": ["-c:a", "libmp3lame", "-b:a", "320k"], "wav": ["-c:a", "pcm_s16le"],
+                 "flac": ["-c:a", "flac"]}[ext]
+        base = self.base + (f" ({cut_label(cut)})" if cut else "")
+        trim = f"atrim=start={cut[0]:.3f}:end={cut[1]:.3f},asetpts=PTS-STARTPTS," if cut else ""
+        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+        def dest(sfx):
+            d, n = folder / f"{base}{sfx}.{ext}", 2
+            while d.exists():
+                d = folder / f"{base}{sfx} ({n}).{ext}"
+                n += 1
+            return d
+
+        def ffmpeg(args):
+            r = subprocess.run([self.app.ffmpeg or "ffmpeg", "-v", "error", "-y"] + args,
+                               capture_output=True, creationflags=no_win)
+            if r.returncode:
+                raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[-150:])
+
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            for k in picks:
+                if k == "mix":  # ผสมทุกส่วนตามระดับที่ตั้งไว้
+                    keys = [x for x in self.KEYS if gains[x] > 0]
+                    args, chain = [], ""
+                    for i, x in enumerate(keys):
+                        args += ["-i", self.files[x]]
+                        chain += f"[{i}:a]{trim}volume={gains[x]:.3f}[s{i}];"
+                    chain += "".join(f"[s{i}]" for i in range(len(keys)))
+                    chain += f"amix=inputs={len(keys)}:normalize=0[o]"
+                    ffmpeg(args + ["-filter_complex", chain, "-map", "[o]"] + codec
+                           + [str(dest(T(" (มิกซ์ {parts})", parts=mix_name)))])
+                else:  # ผลแยกเป็น WAV: แปลงเป็นชนิดที่เลือก (ตัดเฉพาะช่วงในกรอบถ้ามี)
+                    af = ["-af", trim.rstrip(",")] if cut else []
+                    ffmpeg(["-i", self.files[k]] + af + codec + [str(dest(" (" + T(self.NAMES[k]) + ")"))])
+            self.result = (True, picks)
+        except Exception as e:
+            self.result = (False, str(e))
+
+    def save_done(self):
+        ok, val = self.result
+        if not ok:
+            self.msg.configure(text=T("บันทึกไม่ได้: {e}", e=val), fg=BAD)
+            self.save_btn.configure(state="normal", text=T("บันทึกไฟล์ที่เลือก"))
+            return
+        self.saved = True
+        names = ", ".join(T("แบบที่ปรับไว้") if k == "mix" else T(self.NAMES[k]) for k in val)
+        self.msg.configure(text=T("✔ บันทึกแล้ว: {names}", names=names), fg=GOOD)
+        self.app.set_status(T("✔ บันทึกไฟล์แยกเสียงแล้ว ({names})", names=names), GOOD)
+        folder = Path(self.folder)
+        self.save_btn.configure(state="normal", text=T("เปิดโฟลเดอร์"), command=lambda: os.startfile(folder))
+        if self.app.page_key == "files":
+            self.app.refresh_files()
+
+    def close(self):
+        if self.saving:
+            return
+        if not self.saved and not messagebox.askyesno(
+                T("ยังไม่ได้บันทึก"), T("ยังไม่ได้บันทึกไฟล์ที่แยกไว้\nปิดเลยไหม? (ผลการแยกจะหายไป)"), parent=self):
+            return
+        try:
+            for ch in self.chans.values():
+                ch.stop()
+        except Exception:
+            pass
+        self.pcm = {}
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+        if not self.saved:
+            self.app.set_status(T("ปิดผลการแยกเสียงแล้ว (ไม่ได้บันทึก)"))
+        self.destroy()
+
+
+# ---------- หน้าต่างหลัก ----------
+class App(ctk.CTk, *DND_BASES):
+    TABS = ("วิดีโอ MP4", "เสียง MP3", "แยกเสียงร้อง")
+    # ทำเพิ่มหลังแยก (ชื่อตรงกับที่ separate.py รับ)
+    EXTRAS = (("karaoke", "แยกเสียงร้องหลักออกจากเสียงประสาน"),)  # ที่เหลือรวมอยู่ในแต่ละโมเดลแล้ว
+
+    def __init__(self, theme: str | None = None):
+        cfg = self.load_cfg()
+        global LANG
+        LANG = cfg.get("lang", "th") if cfg.get("lang") in LANGS else "th"
+        self.theme = apply_theme(theme or cfg.get("color", "lavender"))
+        ctk.set_appearance_mode("light" if LIGHT else "dark")
+        super().__init__(fg_color=BG)
+        global SCALE
+        SCALE = ctk.ScalingTracker.get_widget_scaling(self)
+        self.events: queue.Queue = queue.Queue()
+        self.cancel = threading.Event()
+        self.busy = False
+        self.ffmpeg = find_ffmpeg()
+        if self.ffmpeg:  # yt-dlp ตอนตัดช่วงเวลาหา ffmpeg จาก PATH เท่านั้น
+            os.environ["PATH"] = str(Path(self.ffmpeg).parent) + os.pathsep + os.environ.get("PATH", "")
+        self.info_url = ""
+        self.is_playlist = False
+        self.pages: dict[str, tk.Frame] = {}
+        self.chosen: dict[str, OptionRow] = {}
+        self.thumb = None
+        self.info_title = ""
+        self.rows: list[OptionRow] = []
+        self.video_id = ""
+        self.dur = 0.0
+        self.chapters: list[dict] = []
+        self.trim = (0.0, 0.0)
+        self.folder = cfg.get("folder", str(DEFAULT_FOLDER))
+        self.tab_name = cfg.get("tab", self.TABS[0])
+        self.volume = cfg.get("volume", 40)
+        self.has_gpu = bool(shutil.which("nvidia-smi"))  # การ์ดจอ NVIDIA
+        self.pack_ok = full_ready()  # มีชุด AI เพิ่มแล้วหรือยัง
+        self.device = cfg.get("device", "gpu") if self.has_gpu else "cpu"  # แยกเสียงด้วย gpu / cpu
+        self.extras = [x for x in cfg.get("extras", []) if x in dict(self.EXTRAS)]  # ทำเพิ่มหลังแยก
+        self.sep_level = cfg.get("sep_level", "normal") if cfg.get("sep_level") in dict(SEP_LEVELS) else "normal"
+        self.sep_format = cfg.get("sep_format", "MP3")  # ชนิดไฟล์ตอนบันทึกผลแยกเสียง
+        self.sep_folder = cfg.get("sep_folder", self.folder)  # ที่บันทึกผลแยกเสียง (ตั้งในหน้าต่างผลการแยกเสียง)
+        self.mode = cfg.get("mode", "download")
+        if self.mode not in ("download", "separate"):
+            self.mode = "download"
+        self.dl_tab = self.tab_name if self.tab_name in self.TABS[:2] else self.TABS[0]
+        self.page_key = ""
+        self.trim_ok = False
+        self.cfg_model = cfg.get("model")
+        self.last_info = None
+        self.thumb_img = None
+        self.palette = None
+
+        self.title("Melodrop")
+        if ICON_FILE.exists():
+            self.iconbitmap(str(ICON_FILE))
+        self.geometry("860x880")
+        self.minsize(720, 700)
+        self.build_ui()
+        if not self.ffmpeg:
+            self.set_status(T("⚠ ไม่พบ ffmpeg: แปลง MP3 และรวมไฟล์ความชัดสูงจะทำไม่ได้ ให้รัน setup.bat"), BAD)
+        self.setup_drop()
+        self.after(100, self.pump)
+        self.after(200, lambda: self.entry.focus_set())
+
+    def build_ui(self):
+        """สร้างหน้าตาทั้งหมด (เรียกซ้ำตอนเปลี่ยนธีม)"""
+        R = RADIUS
+        self.pages, self.chosen, self.rows = {}, {}, []
+
+        # แถบสถานะล่างสุด (pack ก่อน ไม่ให้โดนเบียดตกขอบ)
+        sbar = Box(self, bg=RAIL)
+        sbar.pack(side="bottom", fill="x")
+        Rule(sbar, LINE2).pack(fill="x")
+        self.sys_lbl = L(sbar, self.system_text(), 11, bg=RAIL)
+        self.sys_lbl.pack(side="right", padx=S(14), pady=S(5))
+        self.status = L(sbar, T("พร้อม"), 12, bg=RAIL, anchor="w")
+        self.status.pack(side="left", fill="x", expand=True, padx=S(14), pady=S(5))
+
+        body = Box(self)
+        body.pack(fill="both", expand=True)
+
+        # แถบเมนูข้าง
+        rail = Box(body, bg=RAIL)
+        rail.configure(width=S(92))
+        rail.pack(side="left", fill="y")
+        rail.pack_propagate(False)
+        Rule(body, LINE2, vertical=True).pack(side="left", fill="y")
+        L(rail, ICON, 22, "bold", color=ACCENT, bg=RAIL).pack(pady=(S(18), S(14)))
+        self.rail_items: dict[str, RailItem] = {}
+        for key, icon, text in (("download", "\u2b07", T("ดาวน์โหลด")), ("separate", "\u266b", T("แยกเสียง")),
+                                ("files", "\U0001f5c0", T("ไฟล์ของฉัน")), ("settings", "\u2699", T("ตั้งค่า"))):
+            item = RailItem(rail, icon, text, lambda k=key: self.set_mode(k))
+            item.pack(side="bottom" if key == "settings" else "top", fill="x", padx=S(8),
+                      pady=(S(3), S(12)) if key == "settings" else S(3))
+            self.rail_items[key] = item
+
+        main = Box(body)
+        main.pack(side="left", fill="both", expand=True)
+
+        # ===== หน้าดาวน์โหลด / แยกเสียง =====
+        work = self.work = Box(main)
+        top = Box(work, bg=CARD)
+        top.pack(fill="x")
+        bar = Box(top, bg=CARD)
+        bar.pack(fill="x", padx=S(18), pady=S(14))
+        self.entry = ctk.CTkEntry(
+            bar, height=42, corner_radius=R, border_width=2, border_color=LINE, fg_color=BG,
+            text_color=TEXT, placeholder_text_color=MUTED, font=F(14),
+            placeholder_text=T("ลิงก์ YouTube"),
+        )
+        self.entry.pack(side="left", fill="x", expand=True)
+        self.clear_btn = ctk.CTkButton(
+            bar, text="✕", width=42, height=42, corner_radius=R, fg_color=CARD, hover_color=LINE,
+            border_width=2, border_color=LINE, text_color=MUTED, font=F(14), command=self.clear,
+        )
+        self.clear_btn.pack(side="left", padx=(8, 0))
+        self.confirm_btn = ctk.CTkButton(
+            bar, text=T("ยืนยัน"), width=104, height=42, corner_radius=R, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+            text_color=ON_ACCENT, text_color_disabled=ON_ACCENT, font=F(15, "bold"), command=self.fetch,
+        )
+        self.confirm_btn.pack(side="left", padx=(8, 0))
+        self.palette_dot(bar).pack(side="left", padx=(S(14), 0))
+        self.setup_entry_keys()
+        Rule(work, LINE2).pack(fill="x")
+
+        # แถบปุ่มล่าง
+        act = Box(work, bg=CARD)
+        act.pack(side="bottom", fill="x")
+        Rule(act, LINE2).pack(fill="x")
+        acti = Box(act, bg=CARD)
+        acti.pack(fill="x", padx=S(18), pady=(S(10), S(14)))
+        frow = self.folder_row = Box(acti, bg=CARD)
+        frow.pack(fill="x", pady=(0, S(10)))
+        # ปุ่มต้อง pack ก่อนข้อความ ไม่อย่างนั้นที่อยู่ยาว ๆ จะดันปุ่มตกขอบ
+        small = dict(width=60, height=28, corner_radius=max(R - 6, 4), fg_color=LINE, hover_color=LINE2,
+                     text_color=TEXT, font=F(12))
+        ctk.CTkButton(frow, text=T("เปิด"), command=self.open_folder, **small).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(frow, text=T("เปลี่ยน"), command=self.pick_folder, **small).pack(side="right")
+        L(frow, T("บันทึกที่"), 12, "bold", color=TEXT, bg=CARD).pack(side="left", padx=(0, S(8)))
+        self.folder_lbl = L(frow, self.short_path(self.folder), 12, bg=CARD, anchor="w")
+        self.folder_lbl.pack(side="left", fill="x", expand=True)
+        drow = self.dl_row = Box(acti, bg=CARD)
+        drow.pack(fill="x")
+        self.dl_btn = ctk.CTkButton(
+            drow, text=T("ดาวน์โหลด"), height=48, corner_radius=R + 2 if R < 20 else 24, fg_color=ACCENT,
+            hover_color=ACCENT_HOVER, text_color=ON_ACCENT, text_color_disabled=ON_ACCENT, font=F(16, "bold"),
+            command=self.main_action, state="disabled",
+        )
+        self.dl_btn.pack(side="left", fill="x", expand=True)
+        self.stop_btn = ctk.CTkButton(
+            drow, text=T("หยุด"), width=90, height=48, corner_radius=R + 2 if R < 20 else 24, fg_color=CARD,
+            hover_color=LINE, border_width=2, border_color=LINE, text_color=TEXT,
+            text_color_disabled=MUTED, font=F(14), command=self.cancel.set, state="disabled",
+        )
+        self.stop_btn.pack(side="left", padx=(8, 0))
+        self.bar = ctk.CTkProgressBar(acti, height=6, corner_radius=3, progress_color=ACCENT, fg_color=LINE)
+        self.bar.set(0)
+        self.bar.pack(fill="x", pady=(S(12), 0))
+
+        content = self.content = Box(work)
+        content.pack(fill="both", expand=True)
+
+        # ยังไม่มีลิงก์
+        self.sec_empty = Box(content)
+        mid = Box(self.sec_empty)
+        mid.place(relx=0.5, rely=0.42, anchor="center")
+        ring = tk.Canvas(mid, width=S(84), height=S(84), bg=BG, bd=0, highlightthickness=0)
+        ring.create_oval(S(2), S(2), S(82), S(82), fill=CARD_SEL, outline=LINE2, width=1)
+        ring.create_text(S(42), S(43), text="\u2b07", fill=ACCENT, font=(SYMBOL, -S(34)))
+        ring.pack()
+        L(mid, T("วางลิงก์ YouTube ในช่องด้านบน แล้วกดยืนยัน"), 16, "bold", color=TEXT).pack(pady=(S(14), S(4)))
+        L(mid, T("ได้ทั้งคลิปเดี่ยวและเพลย์ลิสต์  ·  ลากลิงก์มาวางในหน้าต่างก็ได้"), 12).pack()
+
+        # แยกเสียงจากไฟล์ในเครื่อง
+        self.sec_local, body_ = self.section(content, T("จากไฟล์ในเครื่อง"))
+        drop = ctk.CTkFrame(body_, fg_color=CARD, corner_radius=16, border_width=1, border_color=LINE2,
+                            cursor="hand2")
+        drop.pack(fill="x")
+        self.local_btn = ctk.CTkButton(
+            drop, text=T("เลือกไฟล์…"), width=110, height=34, corner_radius=17, fg_color=LINE,
+            hover_color=LINE2, text_color=TEXT, font=F(13, "bold"), command=self.separate_local,
+        )
+        self.local_btn.pack(side="right", padx=S(16))
+        dicon = tk.Label(drop, text="\u266b", font=(SYMBOL, -S(24)), fg=ACCENT, bg=CARD, bd=0, cursor="hand2")
+        dicon.pack(side="left", padx=(S(16), S(12)), pady=S(12))
+        dtext = Box(drop, bg=CARD)
+        dtext.pack(side="left", fill="x", expand=True, pady=S(4))
+        b = L(dtext, "mp3 · m4a · wav · flac · mp4 · mkv · mov", 12,
+              color=TEXT, bg=CARD, anchor="w", cursor="hand2")
+        b.pack(fill="x")
+        for w in (drop, dicon, dtext, b):
+            w.bind("<Button-1>", lambda _e: self.separate_local())
+
+        # ข้อมูลคลิป
+        self.sec_clip, body_ = self.section(content)
+        self.thumb_lbl = ctk.CTkLabel(body_, text="", width=160, height=90, fg_color=LINE, corner_radius=8)
+        self.thumb_lbl.pack(side="left")
+        meta = Box(body_)
+        meta.pack(side="left", fill="both", expand=True, padx=(S(16), 0))
+        self.title_lbl = L(meta, "", 15, "bold", color=TEXT, anchor="w", justify="left", wraplength=S(470))
+        self.title_lbl.pack(anchor="w", fill="x", pady=(S(4), 0))
+        self.meta_lbl = L(meta, "", 12, anchor="w", justify="left")
+        self.meta_lbl.pack(anchor="w", pady=(S(6), 0))
+
+        # ตัดช่วงเวลา (เฉพาะคลิปเดี่ยว)
+        self.sec_trim, tbody = self.section(content, T("ช่วงเวลา"))
+        top = Box(tbody)
+        top.pack(fill="x")
+        self.trim_on = tk.BooleanVar(value=False)
+        ctk.CTkSwitch(
+            top, text=T("ตัดเฉพาะช่วงเวลา"), variable=self.trim_on, command=self.toggle_trim, font=F(13, "bold"),
+            text_color=TEXT, fg_color=LINE2, progress_color=ACCENT, button_color=TEXT if LIGHT else "#ffffff",
+            button_hover_color=TEXT if LIGHT else "#ffffff", switch_width=44, switch_height=22,
+        ).pack(side="left")
+        self.chapter_menu = ctk.CTkOptionMenu(
+            top, values=["-"], command=self.pick_chapter, width=200, height=30, corner_radius=max(R - 4, 4),
+            fg_color=LINE, button_color=LINE, button_hover_color=LINE2, text_color=TEXT, font=F(12),
+            dropdown_fg_color=CARD, dropdown_text_color=TEXT, dropdown_hover_color=CARD_SEL, dropdown_font=F(12),
+            dynamic_resizing=False,
+        )
+        self.trim_hint = L(top, "", 12, anchor="w")
+        self.trim_hint.pack(side="left", padx=(S(12), 0), fill="x", expand=True)
+
+        self.trim_body = Box(tbody)
+        self.slider = RangeSlider(self.trim_body, self.on_slider, bg=BG)
+        self.slider.pack(fill="x", pady=(S(6), 0))
+        times = Box(self.trim_body)
+        times.pack(fill="x", pady=(S(4), S(6)))
+        tbox = dict(width=128, height=34, corner_radius=max(R - 6, 4), border_width=2, border_color=LINE,
+                    fg_color=CARD, text_color=TEXT, font=F(14, "bold"), justify="center")
+        L(times, T("เริ่ม"), 12, "bold", color=TEXT).pack(side="left", padx=(0, S(8)))
+        self.start_entry = ctk.CTkEntry(times, **tbox)
+        self.start_entry.pack(side="left")
+        L(times, T("ถึง"), 12, "bold", color=TEXT).pack(side="left", padx=S(10))
+        self.end_entry = ctk.CTkEntry(times, **tbox)
+        self.end_entry.pack(side="left")
+        for ent in (self.start_entry, self.end_entry):
+            self.bind_edit_keys(ent._entry)
+            ent._entry.bind("<Return>", lambda _e: (self.apply_times(), "break")[1])
+            ent._entry.bind("<FocusOut>", lambda _e: self.apply_times(), add="+")
+        for i, ent in enumerate((self.start_entry, self.end_entry)):
+            for key, sign in (("<Up>", 1), ("<Down>", -1)):
+                ent._entry.bind(key, lambda e, i=i, sign=sign: self.nudge_time(i, sign, e.state))
+        ctk.CTkButton(
+            times, text=T("▶ ดูช่วงนี้ใน YouTube"), width=150, height=32, corner_radius=max(R - 4, 4), fg_color=LINE,
+            hover_color=LINE2, text_color=TEXT, font=F(12), command=self.preview_trim,
+        ).pack(side="right")
+        L(self.trim_body, T("พิมพ์เวลาแบบ 01:30.250 (นาที:วินาที.มิลลิวินาที) แล้วกด Enter  ·  ลูกศรขึ้น/ลง ขยับ 0.1 วิ "
+          "(Shift = 1 วิ, Ctrl = 0.01 วิ)"), 11,
+          anchor="w").pack(fill="x")
+
+        # แบบไฟล์ / โมเดล AI
+        self.sec_format, fbody = self.section(content, None, rule=False, expand=True)
+        fhead = Box(fbody)
+        fhead.pack(fill="x", pady=(0, S(8)))
+        self.fmt_title = L(fhead, T("แบบไฟล์"), 12, "bold", anchor="w")
+        self.fmt_title.pack(side="left")
+        self.seg = ctk.CTkFrame(fhead, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0,
+                                border_color=LINE)
+        self.tab_btns = {}
+        for i, name in enumerate(self.TABS[:2]):
+            b = ctk.CTkButton(self.seg, text=T(name), width=120, height=30, corner_radius=max(R - 3, 4),
+                              font=F(13, "bold"), command=lambda n=name: self.show_tab(n))
+            b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == 1 else 2), pady=4)
+            self.tab_btns[name] = b
+        self.dev_seg = ctk.CTkFrame(fhead, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0,
+                                    border_color=LINE)
+        self.dev_btns = {}
+        for i, (key, label) in enumerate((("gpu", T("การ์ดจอ (GPU)")), ("cpu", "CPU"))):
+            b = ctk.CTkButton(self.dev_seg, text=label, width=120 if key == "gpu" else 80, height=30,
+                              corner_radius=max(R - 3, 4), font=F(13, "bold"),
+                              command=lambda k=key: self.set_device(k))
+            b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == 1 else 2), pady=4)
+            self.dev_btns[key] = b
+        self.dev_lbl = L(fhead, T("ประมวลผลด้วย"), 12)
+        self.paint_device()
+        # ระดับ: ปกติ (โมเดลตัวเดียว) / ละเอียด (ใช้หลายโมเดลช่วย)
+        self.lvl_seg = ctk.CTkFrame(fhead, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0,
+                                    border_color=LINE)
+        self.lvl_btns = {}
+        for i, (key, label) in enumerate(SEP_LEVELS):
+            b = ctk.CTkButton(self.lvl_seg, text=T(label), width=90, height=30, corner_radius=max(R - 3, 4),
+                              font=F(13, "bold"), command=lambda k=key: self.set_sep_level(k))
+            b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == len(SEP_LEVELS) - 1 else 2), pady=4)
+            self.lvl_btns[key] = b
+        self.paint_level()
+        self.list_box = ScrollList(fbody, height=260)
+        self.list_box.pack(fill="both", expand=True)
+        # ทำเพิ่มหลังแยก (แสดงเฉพาะหน้าแยกเสียง)
+        self.sec_extra = Box(content)
+        Rule(self.sec_extra).pack(fill="x")
+        ex = Box(self.sec_extra)
+        ex.pack(fill="x", padx=S(18), pady=(S(12), S(14)))
+        L(ex, T("ส่วนเสริม"), 12, "bold", anchor="w").pack(fill="x", pady=(0, S(6)))
+        self.extra_vars = {}
+        for key, label in self.EXTRAS:  # ส่วนเสริมที่โหลดแล้ว และเป็นตัวเลือกให้ติ๊ก
+            if not self.addon_ok(key):
+                continue
+            var = tk.BooleanVar(value=key in self.extras)
+            ctk.CTkCheckBox(
+                ex, text=T(label), variable=var, font=F(13), text_color=TEXT, width=10, checkbox_width=20,
+                checkbox_height=20, corner_radius=6, border_width=2, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                border_color=LINE2, checkmark_color=ON_ACCENT, command=self.set_extras,
+            ).pack(anchor="w", pady=S(4))
+            self.extra_vars[key] = var
+        self.addon_rows = {}
+        for key, name, desc, models in ADDONS:  # ส่วนเสริมที่ยังไม่ได้โหลด
+            if self.addon_ok(key):
+                continue
+            row = tk.Frame(ex, bg=CARD, bd=0, highlightthickness=1, highlightbackground=LINE, highlightcolor=LINE)
+            row.pack(fill="x", pady=S(4))
+            right = Box(row, bg=CARD)
+            right.pack(side="right", padx=S(12), pady=S(8))
+            btn = ctk.CTkButton(right, text=T("ดาวน์โหลด"), width=104, height=32, corner_radius=16, fg_color=ACCENT,
+                                hover_color=ACCENT_HOVER, text_color=ON_ACCENT, text_color_disabled=ON_ACCENT,
+                                font=F(13, "bold"), bg_color=CARD, command=lambda k=key: self.start_addon(k))
+            btn.pack()
+            prog = Box(right, bg=CARD)  # ระหว่างโหลด: หลอด + เปอร์เซ็นต์ + ยกเลิก แทนปุ่ม
+            bar = ctk.CTkProgressBar(prog, width=170, height=8, corner_radius=4, progress_color=ACCENT, fg_color=LINE,
+                                     bg_color=CARD)
+            bar.set(0)
+            bar.pack(side="left")
+            pct = L(prog, "0%", 12, color=TEXT, bg=CARD, width=5, anchor="e")
+            pct.pack(side="left", padx=(S(6), S(8)))
+            ctk.CTkButton(prog, text=T("ยกเลิก"), width=70, height=30, corner_radius=15, fg_color=LINE,
+                          hover_color=LINE2, text_color=TEXT, font=F(12), bg_color=CARD,
+                          command=self.cancel.set).pack(side="left")
+            txt = Box(row, bg=CARD)
+            txt.pack(side="left", fill="x", expand=True, padx=S(14), pady=S(8))
+            L(txt, T(name), 13, "bold", color=TEXT, bg=CARD, anchor="w").pack(fill="x")
+            sub = L(txt, T(desc) + "  ·  " + T("ขนาดราว {size}", size=mb_text(self.addon_mb(key))), 11, bg=CARD,
+                    anchor="w")
+            sub.pack(fill="x")
+            self.addon_rows[key] = dict(btn=btn, prog=prog, bar=bar, pct=pct, sub=sub)
+        self.has_extra = bool(self.extra_vars or self.addon_rows)
+
+        # โมเดลแยกเสียงสร้างไว้ครั้งเดียว ใช้ได้ทั้งกับไฟล์ในเครื่องและคลิปจากลิงก์
+        sep_page = Box(self.list_box.inner)
+        sep_page.grid_columnconfigure((0, 1), weight=1, uniform="tile")
+        sep_rows = []
+        # แสดงเฉพาะโมเดลที่โหลดแล้ว (โมเดลแม่นยำเป็นส่วนเสริม)
+        opts = [o for o in options_for_sep(0, self.eff_level()) if o["model"].endswith(".onnx") or self.addon_ok("accurate")]
+        for i, o in enumerate(opts):
+            row = OptionRow(sep_page, o, self.TABS[2], self.pick)
+            row.grid(row=0, column=i, sticky="nsew", padx=(0, S(4)) if i == 0 else (S(4), 0), pady=S(4))
+            sep_rows.append(row)
+        want = self.cfg_model
+        first = next((r for r in sep_rows if r.opt["model"] == want), sep_rows[0])
+        first.set_selected(True)
+        self.sep_page = sep_page
+        self.sep_rows = sep_rows
+        self.pages[self.TABS[2]] = sep_page
+        self.chosen[self.TABS[2]] = first
+
+        # ===== ไฟล์ของฉัน =====
+        fp = self.files_page = Box(main)
+        fhead = Box(fp, bg=CARD)
+        fhead.pack(fill="x")
+        fh = Box(fhead, bg=CARD)
+        fh.pack(fill="x", padx=S(18), pady=S(14))
+        self.palette_dot(fh).pack(side="right", padx=(S(14), 0))
+        ctk.CTkButton(fh, text=T("รีเฟรช"), command=self.refresh_files, **small).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(fh, text=T("เปิดโฟลเดอร์"), command=self.open_folder, **(small | {"width": 96})).pack(side="right")
+        L(fh, T("ไฟล์ของฉัน"), 17, "bold", color=TEXT, bg=CARD).pack(side="left")
+        self.files_path = L(fh, "", 12, bg=CARD, anchor="w")
+        self.files_path.pack(side="left", padx=(S(12), 0), fill="x", expand=True)
+        Rule(fp, LINE2).pack(fill="x")
+        self.files_list = ScrollList(fp, height=400)
+        self.files_list.pack(fill="both", expand=True, padx=(S(18), S(8)), pady=S(10))
+
+        # ===== ตั้งค่า =====
+        sp = self.settings_page = Box(main)
+        shead = Box(sp, bg=CARD)
+        shead.pack(fill="x")
+        self.palette_dot(shead).pack(side="right", padx=S(18))
+        L(shead, T("ตั้งค่า"), 17, "bold", color=TEXT, bg=CARD).pack(side="left", padx=S(18), pady=S(17))
+        Rule(sp, LINE2).pack(fill="x")
+        sec, sb = self.section(sp, T("ที่บันทึกไฟล์"))
+        sec.pack(fill="x")
+        ctk.CTkButton(sb, text=T("เปิด"), command=self.open_folder, **small).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(sb, text=T("เปลี่ยน"), command=self.pick_folder, **small).pack(side="right")
+        self.folder_lbl2 = L(sb, self.short_path(self.folder, 80), 13, color=TEXT, anchor="w")
+        self.folder_lbl2.pack(side="left", fill="x", expand=True)
+        sec, sb = self.section(sp, T("สีธีม"))
+        sec.pack(fill="x")
+        self.swatches(sb, 34, cols=len(THEMES), bg=BG).pack(side="left")
+        sec, sb = self.section(sp, T("ภาษา"))
+        sec.pack(fill="x")
+        lang_seg = ctk.CTkFrame(sb, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0, border_color=LINE)
+        lang_seg.pack(side="left")
+        for i, (key, label) in enumerate(LANGS.items()):
+            on = key == LANG
+            ctk.CTkButton(lang_seg, text=label, width=110, height=30, corner_radius=max(R - 3, 4), font=F(13, "bold"),
+                          fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                          text_color=ON_ACCENT if on else MUTED, command=lambda k=key: self.change_lang(k),
+                          ).pack(side="left", padx=(4 if i == 0 else 2, 4 if i == len(LANGS) - 1 else 2), pady=4)
+        sec, sb = self.section(sp, T("ตัวแยกเสียงร้อง (AI)"))
+        sec.pack(fill="x")
+        self.ai_lbl = L(sb, "", 13, color=TEXT, anchor="w", justify="left")
+        self.ai_lbl.pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(sb, text=T("โฟลเดอร์โมเดล"), command=self.open_models, **(small | {"width": 110})).pack(side="right")
+        sec, sb = self.section(sp, T("เครื่องมือ"), rule=False)
+        sec.pack(fill="x")
+        ver = getattr(getattr(yt_dlp, "version", None), "__version__", "?")
+        ctk.CTkButton(sb, text=T("อัปเดต yt-dlp"), command=self.update_ytdlp,
+                      **(small | {"width": 110})).pack(side="right")
+        tl = Box(sb)
+        tl.pack(side="left", fill="x", expand=True)
+        L(tl, f"yt-dlp {ver}   ·   ffmpeg: {T('พบแล้ว') if self.ffmpeg else T('ไม่พบ')}", 13,
+          color=TEXT, anchor="w").pack(fill="x")
+        L(tl, T("ถ้าโหลดจาก YouTube ไม่ได้ ให้กดอัปเดต yt-dlp"), 12, anchor="w").pack(fill="x", pady=(S(4), 0))
+
+        self.build_drop_cover()
+        self.set_mode(self.mode)
+
+    def section(self, parent, title: str | None = None, rule: bool = True, expand: bool = False):
+        """ส่วนหนึ่งของหน้า: หัวข้อเล็ก + เนื้อหา + เส้นคั่นด้านล่าง  คืน (กรอบนอก, ที่ใส่เนื้อหา)"""
+        outer = Box(parent)
+        if rule:
+            Rule(outer).pack(side="bottom", fill="x")
+        inner = Box(outer)
+        inner.pack(fill="both", expand=expand, padx=S(18), pady=(S(12), S(14)))
+        if title:
+            L(inner, title, 12, "bold", anchor="w").pack(fill="x", pady=(0, S(8)))
+        body = Box(inner)
+        body.pack(fill="both", expand=expand)
+        return outer, body
+
+    def system_text(self) -> str:
+        if not fast_ready():
+            return T("AI แยกเสียง: ยังไม่ติดตั้ง")
+        return T("AI แยกเสียง: พร้อม · ใช้การ์ดจอ") if self.device == "gpu" else T("AI แยกเสียง: พร้อม · ใช้ CPU")
+
+    # ---------- เลือกว่าจะแยกเสียงด้วยการ์ดจอหรือ CPU ----------
+    def set_device(self, key: str):
+        if key == "gpu" and not self.has_gpu:
+            return
+        self.device = key
+        self.paint_device()
+        self.save_cfg()
+        self.sys_lbl.configure(text=self.system_text())
+        if not self.busy:
+            self.set_status(T("แยกเสียงด้วยการ์ดจอ (เร็ว)") if key == "gpu" else
+                            T("แยกเสียงด้วย CPU: ช้ากว่าการ์ดจอหลายเท่า"))
+
+    def set_sep_level(self, key: str):
+        self.sep_level = key
+        self.paint_level()
+        for row in self.sep_rows:
+            row.set_detail(sep_detail(row.opt, self.eff_level()))
+        self.save_cfg()
+        self.refresh_action()
+
+    def paint_level(self):
+        for key, b in self.lvl_btns.items():
+            on = key == self.sep_level
+            b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED)
+
+    def paint_device(self):
+        for key, b in self.dev_btns.items():
+            on = key == self.device
+            off = key == "gpu" and not self.has_gpu
+            b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED, text_color_disabled=MUTED,
+                        state="disabled" if off else "normal", text=T("การ์ดจอ (ไม่พบ)") if off else b.cget("text"))
+
+    # ---------- สลับหน้าจากแถบข้าง ----------
+    def set_mode(self, key: str):
+        for k, it in self.rail_items.items():
+            it.set_on(k == key)
+        page = {"files": self.files_page, "settings": self.settings_page}.get(key, self.work)
+        for p in (self.work, self.files_page, self.settings_page):
+            if p is not page:
+                p.pack_forget()
+        if not page.winfo_ismapped():
+            page.pack(fill="both", expand=True)
+        self.page_key = key
+        if key in ("download", "separate"):
+            self.mode = key
+            self.layout()
+            self.show_tab(self.TABS[2] if key == "separate" else self.dl_tab)
+            if not self.busy and self.status.cget("text") in [T(h) for h in self.HINTS]:
+                self.set_status(self.hint())
+        elif key == "files":
+            self.refresh_files()
+        else:
+            using = T("พร้อม · ใช้การ์ดจอ") if self.device == "gpu" else T("พร้อม · ใช้ CPU")
+            have = [T(name) for key, name, _d, _m in ADDONS if self.addon_ok(key)]
+            extra = T("ส่วนเสริมที่มี: {names}", names=", ".join(have)) if have else \
+                T("ยังไม่มีส่วนเสริม โหลดเพิ่มได้ที่หน้าแยกเสียง")
+            self.ai_lbl.configure(text=(using if fast_ready() else T("ยังไม่พร้อม")) + "\n" + extra)
+        self.save_cfg()
+
+    HINTS = ("พร้อม", "เลือกแบบไฟล์ แล้วกดดาวน์โหลด", "เลือกโมเดล แล้วกดแยกเสียง",
+             "ลากไฟล์เพลง/คลิปมาวาง หรือกดเลือกไฟล์ เพื่อแยกเสียงร้อง")
+
+    def hint(self) -> str:
+        if self.mode == "separate":
+            return T(self.HINTS[2] if self.url_sep_ok() else self.HINTS[3])
+        return T(self.HINTS[1] if self.info_url else self.HINTS[0])
+
+    def set_extras(self):
+        self.extras = [k for k, _l in self.EXTRAS if self.extra_vars[k].get()]
+        self.save_cfg()
+        self.refresh_action()
+
+    def layout(self):
+        """จัดส่วนในหน้าดาวน์โหลด/แยกเสียงตามโหมดและว่ามีคลิปแล้วหรือยัง"""
+        has = bool(self.info_url)
+        sep = self.mode == "separate"
+        for sec in (self.sec_empty, self.sec_local, self.sec_clip, self.sec_trim, self.sec_format, self.sec_extra):
+            sec.pack_forget()
+        if sep:
+            self.sec_local.pack(fill="x")
+        if has:
+            self.sec_clip.pack(fill="x")
+            if self.trim_ok:
+                self.sec_trim.pack(fill="x")
+        # หน้าแยกเสียง: รายการโมเดลมีแถวเดียว ไม่ต้องสูง แล้วต่อด้วย "ทำเพิ่มหลังแยก"
+        self.list_box.canvas.configure(height=S(122) if sep else S(260))
+        if sep:
+            self.sec_format.pack(fill="x")
+            if self.has_extra:
+                self.sec_extra.pack(fill="x")
+        elif has:
+            self.sec_format.pack(fill="both", expand=True)
+        else:
+            self.sec_empty.pack(fill="both", expand=True)
+        self.fmt_title.configure(text=T("โมเดล AI ที่ใช้แยก") if sep else T("แบบไฟล์"))
+        if sep:
+            self.seg.pack_forget()
+            self.folder_row.pack_forget()
+            if not self.dev_seg.winfo_manager():
+                self.dev_seg.pack(side="right")
+                self.dev_lbl.pack(side="right", padx=(0, S(10)))
+                if self.addon_ok("fine"):  # ระดับละเอียดเป็นส่วนเสริม
+                    self.lvl_seg.pack(side="left", padx=(S(14), 0))
+        else:
+            self.dev_seg.pack_forget()
+            self.dev_lbl.pack_forget()
+            self.lvl_seg.pack_forget()
+            self.seg.pack(side="right")
+            if not self.folder_row.winfo_manager():
+                self.folder_row.pack(fill="x", pady=(0, S(10)), before=self.dl_row)
+
+    def main_action(self):
+        if self.mode == "separate" and not self.url_sep_ok():
+            self.separate_local()
+        else:
+            self.download()
+
+    def url_sep_ok(self) -> bool:
+        return bool(self.info_url) and not self.is_playlist
+
+    # ---------- ส่วนเสริม ----------
+    def addon_ok(self, key: str) -> bool:
+        """ส่วนเสริมนี้โหลดแล้ว: มีชุด AI และไฟล์โมเดลครบ"""
+        models = next(m for k, _n, _d, m in ADDONS if k == key)
+        return self.pack_ok and all((MODEL_DIR / m).is_file() for m in models)
+
+    def addon_mb(self, key: str) -> float:
+        models = next(m for k, _n, _d, m in ADDONS if k == key)
+        mb = sum(MODEL_MB[m] for m in models if not (MODEL_DIR / m).is_file())
+        return mb + (0 if self.pack_ok else PACK_MB["gpu" if self.has_gpu else "cpu"])
+
+    def eff_level(self) -> str:
+        return self.sep_level if self.addon_ok("fine") else "normal"
+
+    def eff_extras(self) -> list:
+        return [x for x in self.extras if self.addon_ok(x)]
+
+    def refresh_action(self):
+        if self.mode == "separate":
+            text = T("แยกเสียงจากคลิปนี้") if self.url_sep_ok() else T("เลือกไฟล์แล้วแยกเสียง…")
+            ok = True
+        else:
+            text, ok = T("ดาวน์โหลด"), bool(self.selected)
+        self.dl_btn.configure(text=text, state="normal" if ok and not self.busy else "disabled")
+
+    # ---------- ไฟล์ของฉัน ----------
+    def refresh_files(self):
+        root = Path(self.folder)
+        self.files_path.configure(text=self.short_path(self.folder, 70))
+        inner = self.files_list.inner
+        for w in inner.winfo_children():
+            w.destroy()
+        found = []
+        try:
+            for p in [root] + [d for d in root.iterdir() if d.is_dir()]:
+                for f in p.iterdir():
+                    if f.is_file() and f.suffix.lower() in MEDIA_EXT:
+                        st = f.stat()
+                        found.append((st.st_mtime, st.st_size, f))
+        except OSError:
+            pass
+        found.sort(key=lambda t: t[0], reverse=True)
+        if not found:
+            L(inner, T("ยังไม่มีไฟล์ในโฟลเดอร์นี้"), 13).pack(pady=S(40))
+            self.files_list.to_top()
+            return
+        video = {".mp4", ".mkv", ".mov", ".avi", ".wmv", ".flv", ".m4v", ".3gp", ".ts", ".webm"}
+        for i, (mt, size, f) in enumerate(found[:300]):
+            if i:
+                Rule(inner).pack(fill="x")
+            row = Box(inner)
+            row.pack(fill="x")
+            icon = tk.Label(row, text="\u25b6" if f.suffix.lower() in video else "\u266a", font=(SYMBOL, -S(15)),
+                            fg=ACCENT, bg=BG, bd=0, width=2)
+            icon.pack(side="left", padx=(S(4), S(10)), pady=S(9))
+            show = L(row, T("แสดงในโฟลเดอร์"), 12, color=ACCENT, cursor="hand2")
+            show.pack(side="right", padx=S(10))
+            txt = Box(row)
+            txt.pack(side="left", fill="x", expand=True)
+            name = f.name if len(f.name) <= 78 else f.name[:60] + " … " + f.name[-14:]
+            n = L(txt, name, 13, color=TEXT, anchor="w")
+            n.pack(fill="x")
+            sub = f"{human_size(size)}  ·  {time.strftime('%d/%m/%Y %H:%M', time.localtime(mt))}"
+            if f.parent != root:
+                sub += f"  ·  {f.parent.name}"
+            m = L(txt, sub, 11, anchor="w")
+            m.pack(fill="x")
+            parts = (row, icon, txt, n, m, show)
+
+            def hover(on, parts=parts):
+                for w in parts:
+                    w.configure(bg=CARD_SEL if on else BG)
+
+            for w in parts:
+                w.bind("<Enter>", lambda _e, h=hover: h(True))
+                w.bind("<Leave>", lambda _e, h=hover: h(False))
+            for w in (row, icon, txt, n, m):
+                w.bind("<Double-Button-1>", lambda _e, f=f: os.startfile(f))
+            show.bind("<Button-1>", lambda _e, f=f: subprocess.Popen(["explorer", "/select,", str(f)]))
+        if len(found) > 300:
+            L(inner, T("แสดง 300 ไฟล์ล่าสุด จากทั้งหมด {n} ไฟล์", n=len(found)), 11).pack(pady=S(10))
+        self.files_list.to_top()
+
+    # ---------- ตั้งค่า ----------
+    def open_models(self):
+        MODEL_DIR.mkdir(exist_ok=True)
+        os.startfile(MODEL_DIR)
+
+    def palette_dot(self, parent):
+        """ปุ่มกลมสีของธีมปัจจุบัน กดแล้วเปิดแผงเลือกสี"""
+        bg = parent.cget("bg")
+        c = tk.Canvas(parent, width=S(30), height=S(30), bg=bg, bd=0, highlightthickness=0, cursor="hand2")
+        c.create_oval(S(2), S(2), S(28), S(28), fill=ACCENT, outline=LINE2, width=S(2))
+        c.create_arc(S(8), S(8), S(22), S(22), start=-90, extent=180, fill=MUSIC, outline="")
+        c.bind("<Button-1>", lambda _e: self.toggle_palette(c))
+        return c
+
+    def swatches(self, parent, size: int, cols: int, bg: str):
+        """จุดสีของทุกธีม: วงนอกคือพื้น ครึ่งซ้ายคือสีหลัก ครึ่งขวาคือสีดนตรี"""
+        f = Box(parent, bg=bg)
+        z = S(size)
+        for i, (key, t) in enumerate(THEMES.items()):
+            c = tk.Canvas(f, width=z, height=z, bg=bg, bd=0, highlightthickness=0, cursor="hand2")
+            cur = key == self.theme
+            c.create_oval(S(2), S(2), z - S(2), z - S(2), fill=t["BG"], outline=TEXT if cur else t["LINE2"],
+                          width=S(3) if cur else S(1))
+            r0, r1 = z * 0.27, z * 0.73
+            c.create_arc(r0, r0, r1, r1, start=90, extent=180, fill=t["ACCENT"], outline="")
+            c.create_arc(r0, r0, r1, r1, start=-90, extent=180, fill=t["MUSIC"], outline="")
+            c.grid(row=i // cols, column=i % cols, padx=S(3), pady=S(3))
+            c.bind("<Button-1>", lambda _e, k=key: self.change_theme(k))
+        return f
+
+    def toggle_palette(self, anchor):
+        if self.palette:
+            self.close_palette()
+            return
+        pop = tk.Frame(self, bg=CARD, bd=0, highlightthickness=1, highlightbackground=LINE2)
+        self.swatches(pop, 34, cols=4, bg=CARD).pack(padx=S(10), pady=S(10))
+        x = anchor.winfo_rootx() - self.winfo_rootx() + anchor.winfo_width()
+        y = anchor.winfo_rooty() - self.winfo_rooty() + anchor.winfo_height() + S(8)
+        pop.place(x=x, y=y, anchor="ne")
+        pop.lift()
+        self.palette = (pop, anchor)
+        self.bind_all("<Button-1>", self.palette_click)
+        self.bind_all("<Escape>", lambda _e: self.close_palette())
+
+    def palette_click(self, e):
+        pop, anchor = self.palette or (None, None)
+        w = e.widget
+        while w is not None and w is not pop and w is not anchor:
+            w = getattr(w, "master", None)
+        if w is None:
+            self.close_palette()
+
+    def close_palette(self):
+        if self.palette:
+            self.unbind_all("<Button-1>")
+            self.unbind_all("<Escape>")
+            try:
+                self.palette[0].destroy()
+            except tk.TclError:
+                pass
+            self.palette = None
+
+    def change_theme(self, key: str):
+        """เปลี่ยนสีทันที: สร้างหน้าตาใหม่ด้วยสีใหม่ แล้วใส่ข้อมูลเดิมกลับ"""
+        self.close_palette()
+        if key == self.theme:
+            return
+        if self.busy:
+            self.set_status(T("รอให้งานที่ทำอยู่เสร็จก่อน แล้วค่อยเปลี่ยนสี"), BAD)
+            return
+        self.theme = apply_theme(key)
+        ctk.set_appearance_mode("light" if LIGHT else "dark")
+        self.configure(fg_color=BG)
+        self.rebuild()
+
+    def change_lang(self, key: str):
+        """เปลี่ยนภาษาทันที แบบเดียวกับเปลี่ยนสี"""
+        global LANG
+        if key == LANG or key not in LANGS:
+            return
+        if self.busy:
+            self.set_status(T("รอให้งานที่ทำอยู่เสร็จก่อน แล้วค่อยเปลี่ยนภาษา"), BAD)
+            return
+        LANG = key
+        self.rebuild(keep_status=False)
+
+    def rebuild(self, keep_status: bool = True):
+        """สร้างหน้าตาใหม่ทั้งหมด แล้วใส่ข้อมูลเดิม (ลิงก์ คลิป หน้าที่เปิดอยู่) กลับ"""
+        row = self.chosen.get(self.TABS[2])
+        if row:
+            self.cfg_model = row.opt["model"]
+        url, page, status = self.entry.get(), self.page_key, self.status.cget("text")
+        for w in list(self.winfo_children()):
+            if not isinstance(w, tk.Toplevel):  # หน้าต่างฟังผลแยกเสียงที่เปิดอยู่ปล่อยไว้
+                w.destroy()
+        self.build_ui()
+        if url:
+            self.entry.insert(0, url)
+        if self.last_info:
+            self.show_info(*self.last_info)
+            if self.thumb_img is not None:
+                self.thumb = ctk.CTkImage(light_image=self.thumb_img, dark_image=self.thumb_img, size=(160, 90))
+                self.thumb_lbl.configure(image=self.thumb)
+        self.set_mode(page or self.mode)
+        if keep_status:
+            self.set_status(status)
+        self.save_cfg()
+
+    def paint_tabs(self):
+        for name, b in self.tab_btns.items():
+            on = name == self.tab_name
+            b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED)
+
+    @property
+    def selected(self) -> OptionRow | None:
+        return self.chosen.get(self.tab_name)
+
+    # ---------- ตั้งค่า ----------
+    def load_cfg(self) -> dict:
+        try:
+            return json.loads(CONFIG.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+
+    def save_cfg(self):
+        try:
+            row = self.chosen.get(self.TABS[2])
+            data = {"folder": self.folder, "tab": self.dl_tab, "color": self.theme, "volume": self.volume,
+                    "sep_folder": self.sep_folder, "device": self.device, "lang": LANG,
+                    "extras": self.extras, "sep_format": self.sep_format, "sep_level": self.sep_level,
+                    "mode": self.mode, "model": row.opt["model"] if row else ""}
+            CONFIG.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    # ---------- ช่องลิงก์ ----------
+    def setup_entry_keys(self):
+        e = self.entry._entry  # tk.Entry ข้างใน
+        self.bind_edit_keys(e)
+        e.bind("<Return>", lambda _e: self.fetch())
+
+    def bind_edit_keys(self, e: tk.Entry):
+        def on_ctrl(ev):
+            # ใช้รหัสปุ่มแทนตัวอักษร เพื่อให้ Ctrl+V/C/X/A ใช้ได้แม้คีย์บอร์ดเป็นภาษาไทย
+            code = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>"}.get(ev.keycode)
+            if code:
+                e.event_generate(code)
+                return "break"
+            if ev.keycode == 65:
+                e.select_range(0, "end")
+                e.icursor("end")
+                return "break"
+
+        e.bind("<Control-KeyPress>", on_ctrl)
+
+        menu = tk.Menu(self, tearoff=0, font=(FONT, 10))
+        menu.add_command(label=T("วาง"), command=lambda: e.event_generate("<<Paste>>"))
+        menu.add_command(label=T("คัดลอก"), command=lambda: e.event_generate("<<Copy>>"))
+        menu.add_command(label=T("ตัด"), command=lambda: e.event_generate("<<Cut>>"))
+        menu.add_separator()
+        menu.add_command(label=T("เลือกทั้งหมด"), command=lambda: e.select_range(0, "end"))
+        e.bind("<Button-3>", lambda ev: menu.tk_popup(ev.x_root, ev.y_root))
+
+    # ---------- ตัดช่วงเวลา ----------
+    def setup_trim(self, info: dict):
+        self.video_id = info.get("id") if info.get("extractor_key") == "Youtube" else ""
+        self.dur = float(info.get("duration") or 0)
+        self.trim_ok = not (self.is_playlist or self.dur < 2)
+        self.trim_on.set(False)
+        if not self.trim_ok:
+            return
+        self.trim_body.pack_forget()
+        self.chapters = [c for c in info.get("chapters") or [] if c.get("end_time", 0) > c.get("start_time", 0)]
+        if len(self.chapters) > 1:
+            names = [T("เลือกจากบทในคลิป…")] + [
+                f"{clock(c['start_time'])}  {(c.get('title') or '')[:40]}" for c in self.chapters]
+            self.chapter_menu.configure(values=names)
+            self.chapter_menu.set(names[0])
+            self.chapter_menu.pack(side="right", before=self.trim_hint)
+        else:
+            self.chapter_menu.pack_forget()
+        self.set_trim(0.0, self.dur)
+
+    def set_trim(self, lo: float, hi: float):
+        self.trim = (lo, hi)
+        self.slider.set(self.dur, lo, hi)
+        self.show_trim_text()
+
+    def show_trim_text(self, entries: bool = True):
+        lo, hi = self.trim
+        if entries:
+            for ent, v in ((self.start_entry, lo), (self.end_entry, hi)):
+                ent.delete(0, "end")
+                ent.insert(0, clock_ms(v))
+        if self.trim_on.get():
+            self.trim_hint.configure(text=T("ได้ไฟล์ยาว {a}  (จากทั้งหมด {b})", a=clock_ms(hi - lo), b=clock(self.dur)), fg=ACCENT)
+        else:
+            self.trim_hint.configure(text="")
+        frac = (hi - lo) / self.dur if self.trim_on.get() and self.dur else 1.0
+        for r in self.rows:
+            r.set_fraction(frac)
+
+    def toggle_trim(self):
+        if self.trim_on.get():
+            self.trim_body.pack(fill="x", padx=S(3), pady=(0, S(4)))
+        else:
+            self.trim_body.pack_forget()
+        self.show_trim_text()
+
+    def on_slider(self, lo: float, hi: float):
+        self.trim = (lo, hi)
+        self.focus_set()  # ออกจากช่องพิมพ์ ไม่ให้ FocusOut ทับค่าที่ลาก
+        self.show_trim_text()
+
+    def apply_times(self):
+        lo = parse_clock(self.start_entry.get())
+        hi = parse_clock(self.end_entry.get())
+        if lo is None or hi is None:
+            self.set_status(T("อ่านเวลาไม่ออก พิมพ์แบบ 1:30 หรือ 1:02:30"), BAD)
+            self.show_trim_text()
+            return
+        gap = RangeSlider.MIN_GAP
+        lo = min(max(lo, 0.0), max(self.dur - gap, 0.0))
+        hi = min(max(hi, lo + gap), self.dur)
+        if (lo, hi) != self.trim:
+            self.set_trim(lo, hi)
+        else:
+            self.show_trim_text()
+
+    def nudge_time(self, which: int, sign: int, state: int):
+        """ลูกศรขึ้น/ลงในช่องเวลา: ทีละ 0.1 วิ  Shift = 1 วิ  Ctrl = 0.01 วิ"""
+        self.apply_times()
+        step = 1.0 if state & 0x1 else 0.01 if state & 0x4 else 0.1
+        lo, hi = self.trim
+        gap = RangeSlider.MIN_GAP
+        if which == 0:
+            lo = round(min(max(lo + sign * step, 0.0), hi - gap), 3)
+        else:
+            hi = round(min(max(hi + sign * step, lo + gap), self.dur), 3)
+        self.set_trim(lo, hi)
+        return "break"
+
+    def pick_chapter(self, label: str):
+        names = self.chapter_menu.cget("values")
+        i = list(names).index(label) - 1 if label in names else -1
+        if i < 0:
+            return
+        c = self.chapters[i]
+        self.trim_on.set(True)
+        self.toggle_trim()
+        self.set_trim(float(c["start_time"]), min(float(c["end_time"]), self.dur))
+
+    def preview_trim(self):
+        import webbrowser
+
+        self.apply_times()
+        start = int(self.trim[0])
+        if self.video_id:
+            webbrowser.open(f"https://www.youtube.com/watch?v={self.video_id}&t={start}s")
+        else:
+            webbrowser.open(self.info_url)
+
+    def trim_range(self) -> tuple[float, float] | None:
+        """ช่วงที่จะตัด หรือ None = โหลดทั้งคลิป"""
+        if self.is_playlist or not self.trim_on.get() or not self.dur:
+            return None
+        lo, hi = self.trim
+        if lo <= 0 and hi >= self.dur:
+            return None
+        return lo, hi
+
+    def clear(self):
+        self.entry.delete(0, "end")
+        self.entry.focus_set()
+
+    # ---------- อ่านข้อมูลลิงก์ ----------
+    def base_opts(self) -> dict:
+        o = {
+            "quiet": True, "no_warnings": True, "noprogress": True, "windowsfilenames": True,
+            "js_runtimes": {"deno": {}, "node": {}},
+        }
+        if self.ffmpeg:
+            o["ffmpeg_location"] = self.ffmpeg
+        return o
+
+    def fetch(self):
+        url = self.entry.get().strip()
+        if self.busy:
+            return
+        if not url:
+            self.set_status(T("ยังไม่มีลิงก์ วางลิงก์ก่อนครับ"), BAD)
+            self.entry.focus_set()
+            return
+        self.set_busy(True, fetching=True)
+        self.set_status(T("กำลังอ่านข้อมูลลิงก์…"))
+        self.bar.configure(mode="indeterminate")
+        self.bar.start()
+        if self.page_key not in ("download", "separate"):
+            self.set_mode(self.mode)
+        threading.Thread(target=self.fetch_worker, args=(url,), daemon=True).start()
+
+    def fetch_worker(self, url: str):
+        emit = self.events.put
+        try:
+            opts = self.base_opts() | {"extract_flat": "in_playlist", "noplaylist": True}
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            emit(("info", (url, info)))
+        except Exception as e:
+            emit(("fetch_error", str(e).replace("ERROR: ", "")))
+            return
+        # รูปปก
+        try:
+            thumb = None
+            if info.get("extractor_key") == "Youtube" and info.get("id"):
+                thumb = f"https://i.ytimg.com/vi/{info['id']}/mqdefault.jpg"
+            thumb = thumb or info.get("thumbnail") or next(
+                (t.get("url") for t in reversed(info.get("thumbnails") or []) if t.get("url")), None)
+            if thumb:
+                req = urllib.request.Request(thumb, headers={"User-Agent": "Mozilla/5.0"})
+                data = urllib.request.urlopen(req, timeout=10).read()
+                img = Image.open(io.BytesIO(data)).convert("RGB")
+                img.thumbnail((352, 198))
+                emit(("thumb", img))
+        except Exception:
+            pass
+
+    def show_info(self, url: str, info: dict):
+        self.info_url = url
+        self.last_info = (url, info)
+        self.is_playlist = info.get("_type") == "playlist"
+        if self.is_playlist:
+            count = len([e for e in info.get("entries") or [] if e])
+            video, audio = options_for_playlist(count)
+            meta = T("เพลย์ลิสต์ · {count} คลิป", count=count) + (f" · {info.get('uploader')}" if info.get("uploader") else "")
+        else:
+            video, audio = options_for_video(info)
+            parts = [info.get("uploader") or info.get("channel"), human_time(info.get("duration"))]
+            if info.get("view_count"):
+                parts.append(T("{n} ครั้ง", n=f"{info['view_count']:,}"))
+            meta = " · ".join(p for p in parts if p)
+        if not video and not audio:
+            self.set_status(T("ลิงก์นี้ไม่มีไฟล์ให้โหลด"), BAD)
+            return
+        self.title_lbl.configure(text=info.get("title") or url)
+        self.meta_lbl.configure(text=meta)
+        self.thumb_lbl.configure(image=None, text="")
+        self.info_title = info.get("title") or T("เสียง")
+        self.build_pages({self.TABS[0]: video, self.TABS[1]: audio})
+        self.setup_trim(info)
+        if self.page_key not in ("download", "separate"):
+            self.set_mode(self.mode)
+        self.layout()
+        if self.mode == "separate":
+            self.show_tab(self.TABS[2])
+            self.set_status(T("เลือกโมเดล แล้วกดแยกเสียง") if self.url_sep_ok()
+                            else T("เพลย์ลิสต์แยกเสียงไม่ได้ ไปที่ ดาวน์โหลด หรือเลือกไฟล์ในเครื่อง"), MUTED)
+        else:
+            tab = self.dl_tab if self.chosen.get(self.dl_tab) else (self.TABS[0] if video else self.TABS[1])
+            self.show_tab(tab)
+            self.set_status(T("เลือกแบบไฟล์ แล้วกดดาวน์โหลด"))
+
+    def build_pages(self, lists: dict[str, list]):
+        """สร้างรายการของทุกแท็บไว้ครั้งเดียว สลับแท็บแค่ซ่อน/แสดง"""
+        for tab in self.TABS[:2]:
+            if tab in self.pages:
+                self.pages.pop(tab).destroy()
+            self.chosen.pop(tab, None)
+        self.rows = []
+        for tab, opts in lists.items():
+            page = Box(self.list_box.inner)
+            self.pages[tab] = page
+            if not opts:
+                L(page, T("ไม่มีตัวเลือกในหมวดนี้"), 12).pack(pady=S(20))
+                continue
+            rows = []
+            if TILES:
+                page.grid_columnconfigure((0, 1), weight=1, uniform="tile")
+            for i, o in enumerate(opts):
+                row = OptionRow(page, o, tab, self.pick)
+                if TILES:
+                    row.grid(row=i // 2, column=i % 2, sticky="nsew",
+                             padx=(0, S(4)) if i % 2 == 0 else (S(4), 0), pady=S(4))
+                else:
+                    row.pack(fill="x", pady=S(3))
+                rows.append(row)
+            self.rows += rows
+            default = self.default_row(rows)
+            self.chosen[tab] = default
+            default.set_selected(True)
+
+    @staticmethod
+    def default_row(rows: list[OptionRow]) -> OptionRow:
+        """ตัวที่แนะนำ: วิดีโอ 1080p (ถ้าไม่มี เอาตัวแรกที่ไม่เกิน 1080p), เสียง MP3 192 kbps"""
+        for r in rows:
+            o = r.opt
+            if o["kind"] == "sep":
+                return r
+            if o["kind"] == "mp3" and o.get("bitrate") == "192":
+                return r
+            if o["kind"] == "video" and o["main"] == T("ดีที่สุด"):
+                return r
+            if o["kind"] == "video" and o["main"].endswith("p") and int(o["main"][:-1]) <= 1080:
+                return r
+        return rows[0]
+
+    def show_tab(self, name: str):
+        self.tab_name = name
+        if name in self.TABS[:2]:
+            self.dl_tab = name
+        self.save_cfg()
+        self.paint_tabs()
+        for tab, page in self.pages.items():
+            if tab == name:
+                page.pack(fill="both", expand=True)
+            else:
+                page.pack_forget()
+        self.list_box.to_top()
+        self.refresh_action()
+
+    def pick(self, row: OptionRow):
+        if self.busy:
+            return
+        old = self.chosen.get(row.tab)
+        if old is row:
+            return
+        if old:
+            old.set_selected(False)
+        self.chosen[row.tab] = row
+        row.set_selected(True)
+        if row.tab == self.TABS[2]:
+            self.save_cfg()
+            self.refresh_action()
+
+    # ---------- โฟลเดอร์ ----------
+    def pick_folder(self):
+        d = filedialog.askdirectory(initialdir=self.folder)
+        if d:
+            self.folder = d
+            self.folder_lbl.configure(text=self.short_path(d))
+            self.folder_lbl2.configure(text=self.short_path(d, 80))
+            if self.page_key == "files":
+                self.refresh_files()
+            self.save_cfg()
+
+    @staticmethod
+    def short_path(p: str, limit: int = 60) -> str:
+        p = str(Path(p))
+        home = str(Path.home())
+        if p.lower().startswith(home.lower()):
+            p = "~" + p[len(home):]
+        return p if len(p) <= limit else p[:20] + " … " + p[-(limit - 23):]
+
+    def open_folder(self):
+        p = Path(self.folder)
+        p.mkdir(parents=True, exist_ok=True)
+        os.startfile(p)
+
+    # ---------- ดาวน์โหลด ----------
+    def download(self):
+        if self.busy or not self.selected:
+            return
+        if self.selected.opt["kind"] == "sep" and not self.check_ai():
+            return
+        folder = Path(self.folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        self.cancel.clear()
+        self.set_busy(True)
+        self.bar.set(0)
+        if self.trim_on.get():
+            self.apply_times()
+        cut = self.trim_range()
+        if cut:
+            # ffmpeg โหลด+ตัดในคำสั่งเดียว ไม่รายงานเปอร์เซ็นต์ระหว่างทาง และหยุดกลางคันไม่ได้
+            self.events.put(("busy", None))
+            self.stop_btn.configure(state="disabled")
+            self.set_status(T("กำลังโหลดและตัดช่วง {a} – {b}…  (วิดีโอต้องแปลงจุดตัด อาจใช้เวลาสักพัก)", a=clock_ms(cut[0]), b=clock_ms(cut[1])))
+        else:
+            self.set_status(T("เริ่มดาวน์โหลด…"))
+        threading.Thread(target=self.download_worker, args=(self.info_url, dict(self.selected.opt), folder, cut),
+                         daemon=True).start()
+
+    def download_worker(self, url: str, opt: dict, folder: Path, cut: tuple[float, float] | None = None):
+        emit = self.events.put
+
+        def hook(d):
+            if self.cancel.is_set():
+                raise yt_dlp.utils.DownloadCancelled(T("ผู้ใช้กดหยุด"))
+            if d["status"] == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate")
+                info = d.get("info_dict") or {}
+                part = T("เสียง") if info.get("vcodec") == "none" else T("ภาพ")
+                idx = info.get("playlist_index")
+                n = info.get("n_entries") or info.get("playlist_count")
+                prefix = T("คลิป {idx}/{n} · ", idx=idx, n=n) if idx and n else ""
+                if total:
+                    pct = d.get("downloaded_bytes", 0) / total
+                    emit(("progress", pct))
+                    speed = (d.get("_speed_str") or "").strip()
+                    eta = (d.get("_eta_str") or "").strip()
+                    emit(("status", prefix + T("กำลังโหลด{part}  {pct}%   {speed}   เหลือ {eta}", part=part, pct=f"{pct * 100:5.1f}", speed=speed, eta=eta)))
+            elif d["status"] == "finished":
+                emit(("progress", 1.0))
+
+        def pp_hook(d):
+            if d["status"] == "started":
+                emit(("busy", None))
+                emit(("status", T("กำลังรวม/แปลงไฟล์…")))
+
+        name = "%(title)s.%(ext)s"
+        if self.is_playlist:
+            name = "%(playlist_title)s/%(playlist_index)02d - %(title)s.%(ext)s"
+        elif cut:  # ใส่ช่วงเวลาในชื่อไฟล์ (ชื่อไฟล์ใช้ : ไม่ได้)
+            name = f"%(title)s ({cut_label(cut)}).%(ext)s"
+        o = self.base_opts() | {
+            "outtmpl": str(folder / name),
+            "noplaylist": not self.is_playlist,
+            "progress_hooks": [hook],
+            "postprocessor_hooks": [pp_hook],
+            "format_sort": ["res", "vcodec:h264", "acodec:m4a"],
+            "ignoreerrors": self.is_playlist,  # เพลย์ลิสต์: คลิปไหนเสียข้ามไป
+        }
+        if opt["kind"] == "video":
+            o["format"] = opt["format"]
+            o["merge_output_format"] = "mp4"
+        elif opt["kind"] == "sep":  # โหลดเสียงไว้ในโฟลเดอร์ชั่วคราว แล้วค่อยแยก
+            tmp = tempfile.mkdtemp(prefix="ytsep_")
+            o["outtmpl"] = os.path.join(tmp, "source.%(ext)s")
+            o["format"] = "bestaudio/best"
+        elif opt["kind"] == "mp3":
+            o["format"] = "bestaudio/best"
+            o["postprocessors"] = [
+                {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": opt["bitrate"]},
+                {"key": "FFmpegMetadata"},
+            ]
+        else:
+            o["format"] = opt["format"]
+        if cut:
+            o["download_ranges"] = yt_dlp.utils.download_range_func(None, [cut])
+            # วิดีโอ: เข้ารหัสใหม่ตรงจุดตัด ไม่อย่างนั้นภาพจะเริ่มคลาดไปหลายวินาที
+            o["force_keyframes_at_cuts"] = opt["kind"] == "video"
+        try:
+            with yt_dlp.YoutubeDL(o) as ydl:
+                code = ydl.download([url])
+            if opt["kind"] == "sep" and not code and not self.cancel.is_set():
+                src = next((str(f) for f in Path(tmp).glob("source.*")), None)
+                if not src:
+                    raise RuntimeError(T("หาไฟล์เสียงที่โหลดมาไม่เจอ"))
+                base = safe_name(self.info_title)
+                if cut:
+                    base += f" ({cut_label(cut)})"
+                self.separate_job(src, base, folder, opt["model"], tmp)
+                return
+            if self.cancel.is_set():
+                emit(("finish", (T("หยุดแล้ว"), MUTED)))
+            elif code:
+                emit(("finish", (T("โหลดเสร็จบางส่วน มีบางคลิปที่โหลดไม่ได้"), BAD)))
+            else:
+                emit(("finish", (T("✔ ดาวน์โหลดเสร็จแล้ว กด “เปิด” เพื่อดูไฟล์"), GOOD)))
+        except yt_dlp.utils.DownloadCancelled:
+            emit(("finish", (T("หยุดแล้ว"), MUTED)))
+        except Exception as e:
+            emit(("finish", (T("✘ ไม่สำเร็จ: ") + str(e).replace("ERROR: ", "")[:200], BAD)))
+
+    # ---------- ลากไฟล์/ลิงก์มาวาง ----------
+    def setup_drop(self):
+        if not TkinterDnD:
+            return
+        try:
+            self.TkdndVersion = TkinterDnD._require(self)
+            self.drop_target_register(DND_FILES, DND_TEXT)
+        except Exception:
+            return
+        self.dnd_bind("<<DropEnter>>", self.drop_enter)
+        self.dnd_bind("<<DropLeave>>", self.drop_leave)
+        self.dnd_bind("<<Drop>>", self.on_drop)
+        self.build_drop_cover()
+
+    def build_drop_cover(self):
+        """ป้ายเต็มหน้าต่างตอนลากไฟล์เข้ามา"""
+        if not getattr(self, "TkdndVersion", None):
+            return
+        self.drop_cover = Box(self)
+        box = tk.Frame(self.drop_cover, bg=CARD_SEL, bd=0, highlightthickness=S(3), highlightbackground=ACCENT)
+        box.place(relx=0.5, rely=0.5, relwidth=0.9, relheight=0.9, anchor="center")
+        mid = Box(box, bg=CARD_SEL)
+        mid.place(relx=0.5, rely=0.5, anchor="center")
+        L(mid, "♪", 56, "bold", color=ACCENT, bg=CARD_SEL).pack()
+        self.drop_title = L(mid, T("ปล่อยเพื่อแยกเสียงร้อง"), 24, "bold", color=TEXT, bg=CARD_SEL)
+        self.drop_title.pack(pady=(S(4), S(8)))
+        L(mid, T("ไฟล์เพลงหรือคลิป เช่น mp3 · m4a · wav · flac · mp4 · mkv · mov"), 13, bg=CARD_SEL).pack()
+        L(mid, T("ลากลิงก์ YouTube มาวางก็ได้ จะอ่านลิงก์ให้เลย"), 13, bg=CARD_SEL).pack(pady=(S(2), 0))
+
+    def drop_enter(self, event):
+        if self.busy:
+            self.drop_title.configure(text=T("รอให้งานที่ทำอยู่เสร็จก่อน"), fg=BAD)
+        else:
+            self.drop_title.configure(text=T("ปล่อยเพื่อแยกเสียงร้อง"), fg=TEXT)
+        self.drop_cover.place(x=0, y=0, relwidth=1, relheight=1)
+        self.drop_cover.lift()
+        return event.action
+
+    def drop_leave(self, event):
+        self.drop_cover.place_forget()
+        return event.action
+
+    def on_drop(self, event):
+        self.drop_cover.place_forget()
+        data = event.data or ""
+        # ทำต่อหลังจบการลาก: ถ้าเปิดกล่องข้อความระหว่างลาก Explorer จะค้างรอ
+        self.after(50, lambda: self.handle_drop(data))
+        return event.action
+
+    def handle_drop(self, data: str):
+        if self.busy:
+            self.set_status(T("กำลังทำงานอยู่ รอให้เสร็จก่อนแล้วค่อยลากไฟล์ใหม่"), BAD)
+            return
+        # รูปแบบที่ได้: {C:/มี ช่องว่าง/a.mp3} C:/b.mp3  (ไม่ใช้ splitlist เพราะจะกิน \ ในที่อยู่ไฟล์)
+        items = [a or b for a, b in re.findall(r"\{([^}]*)\}|(\S+)", data)]
+        files = [p for p in items if os.path.isfile(p)]
+        if files:
+            media = [p for p in files if Path(p).suffix.lower() in MEDIA_EXT]
+            if not media:
+                self.set_status(T("✘ {name} ไม่ใช่ไฟล์เพลงหรือคลิป", name=Path(files[0]).name), BAD)
+                return
+            if self.page_key != "separate":
+                self.set_mode("separate")
+            self.separate_file(media[0])
+            if len(media) > 1 and self.busy:
+                self.set_status(T("แยกทีละไฟล์: เริ่มจาก {name} (ไฟล์อื่นลากมาใหม่ทีหลัง)", name=Path(media[0]).name))
+            return
+        text = data.strip().strip("{}")
+        if re.match(r"https?://", text):
+            self.entry.delete(0, "end")
+            self.entry.insert(0, text.split()[0])
+            if self.page_key not in ("download", "separate"):
+                self.set_mode(self.mode)
+            self.fetch()
+        else:
+            self.set_status(T("ลากมาได้แค่ไฟล์เพลง/คลิป หรือลิงก์ YouTube"), BAD)
+
+    # ---------- แยกเสียงร้อง/ดนตรี ----------
+    def check_ai(self) -> bool:
+        if not fast_ready():
+            messagebox.showerror(T("ยังไม่ได้ติดตั้งตัวแยกเสียง"),
+                                 T("ไฟล์ของตัวแยกเสียงไม่ครบ ให้ติดตั้งโปรแกรมใหม่อีกครั้ง"), parent=self)
+            return False
+        return True
+
+    # ---------- ชุด AI เพิ่ม (PyTorch + audio-separator) โหลดในโปรแกรม ----------
+    def python_exe(self) -> Path:
+        py = Path(sys.executable)
+        if py.name.lower() == "pythonw.exe" and (py.parent / "python.exe").exists():
+            py = py.parent / "python.exe"
+        return py
+
+    def start_addon(self, key: str):
+        if self.busy:
+            self.set_status(T("รอให้งานที่ทำอยู่เสร็จก่อน"), BAD)
+            return
+        r = self.addon_rows[key]
+        r["btn"].pack_forget()
+        r["bar"].set(0)
+        r["pct"].configure(text="0%")
+        r["prog"].pack()
+        for k, x in self.addon_rows.items():
+            if k != key:
+                x["btn"].configure(state="disabled", fg_color=LINE2)
+        self.cancel.clear()
+        self.set_busy(True)
+        self.stop_btn.configure(state="normal")
+        threading.Thread(target=self.addon_worker, args=(key,), daemon=True).start()
+
+    def addon_worker(self, key: str):
+        """เธรดเบื้องหลัง: โหลดชุด AI (ถ้ายังไม่มี) แล้วโหลดโมเดลของส่วนเสริม (แปลงเป็น 16 บิต)"""
+        emit = self.events.put
+        name = T(next(n for k, n, _d, _m in ADDONS if k == key))
+
+        def prog(frac, text):
+            emit(("addon", (key, frac)))
+            emit(("status", text))
+
+        try:
+            models = [m for m in next(m for k, _n, _d, m in ADDONS if k == key) if not (MODEL_DIR / m).is_file()]
+            steps = (0 if self.pack_ok else 2) + len(models)
+            n = 0
+            if not self.pack_ok:
+                spec = json.loads((APP_DIR / "ai_pack.json").read_text(encoding="utf-8"))
+                index = "https://download.pytorch.org/whl/" + ("cu130" if self.has_gpu else "cpu")
+                for args in (["--no-deps", "--index-url", index] + spec["torch"][:1],
+                             ["--no-deps"] + spec["torch"][1:] + spec["libs"]):
+                    n += 1
+                    label = T("{name}: กำลังโหลดชุด AI (ขั้น {i}/{n})", name=name, i=n, n=steps)
+                    if not self.pip_run(args, label, on_progress=prog):
+                        emit(("addon_fail", key))
+                        emit(("finish", (T("ยกเลิกแล้ว"), MUTED)))
+                        return
+                no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+                r = subprocess.run([str(self.python_exe()), "-c", "import torch, audio_separator.separator"],
+                                   capture_output=True, creationflags=no_win)
+                if r.returncode:
+                    raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[-220:])
+            if models:
+                if not self.fetch_models(models, name, n, steps, prog):
+                    emit(("addon_fail", key))
+                    emit(("finish", (T("ยกเลิกแล้ว"), MUTED)))
+                    return
+            emit(("finish", (T("✔ โหลด{name}แล้ว", name=name), GOOD)))
+            emit(("addon_done", key))
+        except Exception as e:
+            emit(("addon_fail", key))
+            emit(("finish", (T("✘ โหลดส่วนเสริมไม่สำเร็จ: ") + str(e)[:220], BAD)))
+
+    def fetch_models(self, models: list, name: str, done: int, steps: int, prog) -> bool:
+        """โหลดโมเดลผ่าน separate.py --fetch (โหลดจาก Hugging Face แล้วแปลงเป็น 16 บิต)  คืน False ถ้าถูกยกเลิก"""
+        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        proc = subprocess.Popen([str(self.python_exe()), str(APP_DIR / "separate.py"), "--fetch", str(MODEL_DIR)] + models,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=no_win,
+                                env=os.environ | {"PYTHONIOENCODING": "utf-8"})
+
+        def watch_cancel():
+            while proc.poll() is None:
+                if self.cancel.wait(0.3):
+                    proc.kill()
+                    return
+
+        threading.Thread(target=watch_cancel, daemon=True).start()
+        fail, tail = "", []
+        for raw in proc.stdout:
+            kind, _, rest = raw.decode("utf-8", "replace").strip().partition(" ")
+            if kind == "PCT":
+                i, pct, got, total = rest.split()
+                label = T("{name}: กำลังโหลดโมเดล (ขั้น {i}/{n})", name=name, i=done + int(i), n=steps)
+                prog(int(pct) / 100, f"{label}…  {pct}%  ({human_size(int(got))} / {human_size(int(total))})")
+            elif kind == "CONVERT":
+                label = T("{name}: กำลังย่อโมเดล (ขั้น {i}/{n})", name=name, i=done + int(rest), n=steps)
+                prog(1.0, label + "…")
+            elif kind == "FAIL":
+                fail = rest
+            elif kind:
+                tail = (tail + [raw.decode("utf-8", "replace").strip()])[-3:]
+        proc.wait()
+        if self.cancel.is_set():
+            return False
+        if proc.returncode:
+            raise RuntimeError(fail or " ".join(tail)[-220:])
+        return True
+
+    def pip_run(self, args: list, label: str, on_progress=None) -> bool:
+        """รัน pip ในเธรดเบื้องหลัง แสดงเปอร์เซ็นต์ที่โหลด  คืน False ถ้าถูกหยุด"""
+        emit = self.events.put
+        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        cmd = [str(self.python_exe()), "-m", "pip", "install", "--disable-pip-version-check", "--no-warn-script-location",
+               "--no-cache-dir", "--progress-bar", "raw", "--timeout", "60", "--retries", "10"] + args
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=no_win,
+                                env=os.environ | {"PYTHONIOENCODING": "utf-8"})
+
+        def watch_cancel():
+            while proc.poll() is None:
+                if self.cancel.wait(0.3):
+                    proc.kill()
+                    return
+
+        threading.Thread(target=watch_cancel, daemon=True).start()
+        tail: list[str] = []
+        for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            m = re.match(r"Progress (\d+) of (\d+)", line)
+            if m and int(m[2]):
+                done, total = int(m[1]), int(m[2])
+                text = T("{label}…  {pct}%  ({got} / {total})", label=label, pct=done * 100 // total,
+                         got=human_size(done), total=human_size(total))
+                if on_progress:
+                    on_progress(done / total, text)
+                else:
+                    emit(("progress", done / total))
+                    emit(("status", text))
+            elif line:
+                tail = (tail + [line])[-4:]
+                if line.startswith(("Collecting", "Downloading")):
+                    emit(("busy", None))
+                    emit(("status", label + "…"))
+        proc.wait()
+        if self.cancel.is_set():
+            return False
+        if proc.returncode:
+            raise RuntimeError(" ".join(tail)[-220:])
+        return True
+
+    def update_ytdlp(self):
+        if self.busy:
+            self.set_status(T("รอให้งานที่ทำอยู่เสร็จก่อน"), BAD)
+            return
+        self.cancel.clear()
+        self.set_busy(True)
+        self.set_status(T("กำลังอัปเดต yt-dlp…"))
+        self.events.put(("busy", None))
+
+        def work():
+            try:
+                ok = self.pip_run(["-U", "yt-dlp", "yt-dlp-ejs"], T("กำลังอัปเดต yt-dlp"))
+                self.events.put(("finish", (T("✔ อัปเดต yt-dlp แล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่") if ok
+                                            else T("หยุดแล้ว"), GOOD if ok else MUTED)))
+            except Exception as e:
+                self.events.put(("finish", (T("✘ อัปเดตไม่สำเร็จ: ") + str(e)[:200], BAD)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def separate_local(self):
+        if self.busy or not self.check_ai():
+            return
+        path = filedialog.askopenfilename(
+            parent=self, title=T("เลือกไฟล์เพลงหรือคลิป"),
+            filetypes=[(T("เพลง/คลิป"), "*.mp3 *.m4a *.wav *.flac *.ogg *.opus *.webm *.aac *.wma *.mp4 *.mkv *.mov *.avi"),
+                       (T("ทุกไฟล์"), "*.*")],
+        )
+        if path:
+            self.separate_file(path)
+
+    def separate_file(self, path: str):
+        if self.busy or not self.check_ai():
+            return
+        row = self.chosen.get(self.TABS[2])
+        model = row.opt["model"] if row else SEP_MODELS[0]["model"]
+        folder = Path(self.folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        self.cancel.clear()
+        self.set_busy(True)
+        self.bar.set(0)
+        self.set_status(T("เตรียมไฟล์ {name}…", name=Path(path).name))
+        tmp = tempfile.mkdtemp(prefix="ytsep_")
+        threading.Thread(target=self.separate_job, args=(path, safe_name(Path(path).stem), folder, model, tmp),
+                         daemon=True).start()
+
+    def separate_job(self, src: str, base: str, folder: Path, model: str, tmp: str):
+        """เธรดเบื้องหลัง: แปลงเป็น wav > เรียก separate.py (โปรเซสแยก กดหยุดได้) > เปิดหน้าต่างฟัง"""
+        emit = self.events.put
+        emit(("busy", None))
+        emit(("stoppable", None))
+        emit(("status", T("เตรียมไฟล์เสียง…")))
+        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        wav = os.path.join(tmp, "input.wav")
+        try:
+            r = subprocess.run(
+                [self.ffmpeg or "ffmpeg", "-hide_banner", "-y", "-i", src, "-vn", "-ac", "2", "-ar", "44100", wav],
+                capture_output=True, creationflags=no_win,
+            )
+            err = r.stderr.decode("utf-8", "replace")
+            if r.returncode or not os.path.exists(wav):
+                last = err.strip().splitlines()[-1][:150] if err.strip() else ""
+                raise RuntimeError(T("เปิดไฟล์เสียงไม่ได้ ") + last)
+            m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
+            dur = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0.0
+            if self.cancel.is_set():
+                raise yt_dlp.utils.DownloadCancelled()
+
+            MODEL_DIR.mkdir(exist_ok=True)
+            env = os.environ | {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+            py = Path(sys.executable)
+            if py.name.lower() == "pythonw.exe" and (py.parent / "python.exe").exists():
+                py = py.parent / "python.exe"
+            proc = subprocess.Popen(
+                [str(py), str(APP_DIR / "separate.py"), wav, tmp, "track", model, str(MODEL_DIR), self.device,
+                 ",".join((MODEL_EXTRAS.get(model, []) if self.eff_level() == "fine" else []) + self.eff_extras())],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, creationflags=no_win,
+            )
+            stage = {"name": "load", "step": (1, 1, "separate")}
+            steps = {
+                "separate": T("กำลังแยกเสียงร้องกับดนตรี"), "ensemble": T("กำลังแยกซ้ำด้วยโมเดลที่ 2"),
+                "dereverb": T("กำลังลบเสียงก้อง"), "denoise": T("กำลังลบเสียงซ่า"),
+                "karaoke": T("กำลังแยกเสียงประสาน"),
+            }
+
+            def step_text() -> str:
+                i, n, key = stage["step"]
+                what = T("กำลังดาวน์โหลดโมเดล AI (ครั้งแรกครั้งเดียว)") if stage["name"] == "model" \
+                    else steps.get(key, key)
+                return what + (T(" (ขั้น {i}/{n})", i=i, n=n) if n > 1 else "")
+
+            tail: list[str] = []
+
+            def read_err():  # tqdm พิมพ์เปอร์เซ็นต์ทาง stderr
+                buf = b""
+                while True:
+                    chunk = proc.stderr.read1(4096)
+                    if not chunk:
+                        break
+                    buf = (buf + chunk)[-4000:]
+                    text = buf.decode("utf-8", "replace")
+                    pcts = re.findall(r"(\d{1,3})%\|", text)
+                    if pcts and stage["name"] in ("model", "separate"):
+                        pct = int(pcts[-1]) / 100
+                        i, n, _key = stage["step"]
+                        emit(("status", f"{step_text()}…  {pct * 100:.0f}%"))
+                        # หลายขั้น: หลอดเดียวไล่ตั้งแต่ขั้นแรกจนขั้นสุดท้าย (ตอนโหลดโมเดลแสดงเปอร์เซ็นต์ของการโหลด)
+                        emit(("progress", pct if stage["name"] == "model" else (i - 1 + pct) / n))
+                    tail[:] = [ln for ln in re.split(r"[\r\n]+", text) if ln.strip()][-3:]
+
+            def watch_cancel():
+                while proc.poll() is None:
+                    if self.cancel.wait(0.3):
+                        proc.kill()
+                        return
+
+            threading.Thread(target=read_err, daemon=True).start()
+            threading.Thread(target=watch_cancel, daemon=True).start()
+            result, fail = None, None
+            for raw in proc.stdout:
+                kind, _, rest = raw.decode("utf-8", "replace").strip().partition(" ")
+                if kind == "STEP":
+                    i, n, key = rest.split()
+                    stage["step"] = (int(i), int(n), key)
+                elif kind == "STAGE":
+                    stage["name"] = rest
+                    emit(("busy", None))
+                    emit(("status", {
+                        "load": T("กำลังเปิดตัวแยกเสียง (AI)…"),
+                        "model": T("กำลังเตรียมโมเดล AI… (ครั้งแรกต้องดาวน์โหลดโมเดล รอสักครู่)"),
+                    }.get(rest) or step_text() + "…"))
+                elif kind == "DONE":
+                    result = json.loads(rest)
+                elif kind == "FAIL":
+                    fail = rest
+            proc.wait()
+            if self.cancel.is_set():
+                raise yt_dlp.utils.DownloadCancelled()
+            if not result or "vocals" not in result or "music" not in result:
+                raise RuntimeError(fail or " ".join(tail)[-200:] or T("ตัวแยกเสียงหยุดทำงาน (รหัส {n})", n=proc.returncode))
+            try:
+                os.remove(wav)
+            except OSError:
+                pass
+            emit(("status", T("กำลังเตรียมเครื่องเล่น…")))
+            files = {k: f for k, f in result.items() if k in ("vocals", "backing", "music")}
+            pcm = {k: load_pcm(self.ffmpeg or "ffmpeg", f) for k, f in files.items()}
+            peaks = {k: pcm_peaks(a) for k, a in pcm.items()}
+            dur = max(len(a) for a in pcm.values()) / Player.SR or dur
+            emit(("separated", (base, files, pcm, peaks, dur, tmp)))
+            emit(("finish", (T("✔ แยกเสียงเสร็จแล้ว"), GOOD)))
+        except yt_dlp.utils.DownloadCancelled:
+            shutil.rmtree(tmp, ignore_errors=True)
+            emit(("finish", (T("หยุดแล้ว"), MUTED)))
+        except Exception as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            msg = T("แบบที่เลือกต้องโหลดชุด AI เพิ่มก่อน") if "NEED_AI_PACK" in str(e) else str(e)[:220]
+            emit(("finish", (T("✘ แยกเสียงไม่สำเร็จ: ") + msg, BAD)))
+
+    # ---------- สถานะ ----------
+    def set_status(self, text: str, color: str = MUTED):
+        self.status.configure(text=text, fg=color)
+
+    def set_busy(self, on: bool, fetching: bool = False):
+        self.busy = on
+        self.confirm_btn.configure(state="disabled" if on else "normal", text=T("กำลังอ่าน…") if on and fetching else T("ยืนยัน"))
+        self.refresh_action()
+        self.local_btn.configure(state="disabled" if on else "normal")
+        self.stop_btn.configure(state="normal" if on and not fetching else "disabled")
+
+    def end_bar(self):
+        self.bar.stop()
+        self.bar.configure(mode="determinate")
+
+    def pump(self):
+        # รวบเหตุการณ์ที่ค้าง: ความคืบหน้า/ข้อความเอาแค่ค่าล่าสุด ไม่วาดซ้ำทีละอัน
+        latest: dict[str, object] = {}
+        try:
+            while True:
+                kind, val = self.events.get_nowait()
+                if kind in ("progress", "status"):
+                    latest[kind] = val
+                    continue
+                if kind == "busy":
+                    latest.pop("progress", None)
+                    self.bar.configure(mode="indeterminate")
+                    self.bar.start()
+                elif kind == "info":
+                    self.end_bar()
+                    self.bar.set(0)
+                    self.set_busy(False)
+                    self.show_info(*val)
+                elif kind == "fetch_error":
+                    self.end_bar()
+                    self.bar.set(0)
+                    self.set_busy(False)
+                    self.set_status(T("✘ อ่านลิงก์ไม่ได้: ") + val[:200], BAD)
+                elif kind == "stoppable":
+                    self.stop_btn.configure(state="normal")
+                elif kind == "addon":
+                    key, frac = val
+                    r = getattr(self, "addon_rows", {}).get(key)
+                    if r:
+                        r["bar"].set(frac)
+                        r["pct"].configure(text=f"{frac * 100:.0f}%")
+                elif kind == "addon_done":
+                    self.pack_ok = full_ready()
+                    self.rebuild()  # ตัวเลือกใหม่ (โมเดล/ระดับ/ติ๊ก) โผล่ขึ้นมา ส่วนเสริมที่โหลดแล้วหายจากรายการ
+                elif kind == "addon_fail":
+                    for r in getattr(self, "addon_rows", {}).values():
+                        r["prog"].pack_forget()
+                        r["btn"].configure(state="normal", fg_color=ACCENT)
+                        r["btn"].pack()
+                elif kind == "separated":
+                    base, files, pcm, peaks, dur, tmp = val
+                    try:
+                        Player(self, base, files, pcm, peaks, dur, tmp)
+                    except Exception as e:
+                        shutil.rmtree(tmp, ignore_errors=True)
+                        self.set_status(T("เปิดหน้าต่างฟังไม่ได้: {e}", e=e), BAD)
+                elif kind == "thumb":
+                    self.thumb_img = val
+                    self.thumb = ctk.CTkImage(light_image=val, dark_image=val, size=(160, 90))
+                    self.thumb_lbl.configure(image=self.thumb)
+                elif kind == "finish":
+                    latest.clear()
+                    self.end_bar()
+                    self.bar.set(1 if val[1] == GOOD else 0)
+                    self.set_busy(False)
+                    self.set_status(*val)
+                    if self.page_key == "files":
+                        self.refresh_files()
+        except queue.Empty:
+            pass
+        if "progress" in latest:
+            if self.bar.cget("mode") != "determinate":
+                self.end_bar()
+            self.bar.set(latest["progress"])
+        if "status" in latest:
+            self.set_status(latest["status"])
+        self.after(100, self.pump)
+
+
+def main():
+    # เลือกธีมจากบรรทัดคำสั่งได้: downloader.pyw --theme daylight
+    theme = sys.argv[sys.argv.index("--theme") + 1] if "--theme" in sys.argv[:-1] else None
+    App(theme).mainloop()
+
+
+if __name__ == "__main__":
+    main()
