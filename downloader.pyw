@@ -7,7 +7,9 @@ import json
 import os
 import queue
 import re
+import importlib.metadata as md
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -43,6 +45,7 @@ MEDIA_EXT = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac", 
              ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".flv", ".m4v", ".3gp", ".ts"}
 BIN_DIR = APP_DIR / "bin"
 CONFIG = APP_DIR / "config.json"
+APP_VERSION = "1.0"
 ICON_FILE = APP_DIR / "app.ico"
 DEFAULT_FOLDER = Path.home() / "Downloads" / "Melodrop"
 
@@ -125,9 +128,8 @@ EN = {
     "เปิด": "Open",
     "ปิด": "Close",
     "พร้อม": "Ready",
-    "วางลิงก์ YouTube ในช่องด้านบน แล้วกดยืนยัน": "Paste a YouTube link above, then press Go",
-    "ได้ทั้งคลิปเดี่ยวและเพลย์ลิสต์  ·  ลากลิงก์มาวางในหน้าต่างก็ได้":
-        "Single videos and playlists  ·  You can also drag a link into this window",
+    "วางลิงก์ YouTube ในช่องด้านบน": "Paste a YouTube link above",
+    "ได้ทั้งคลิปเดี่ยวและเพลย์ลิสต์": "Single videos and playlists",
     "จากไฟล์ในเครื่อง": "From a file on this computer",
     "เลือกไฟล์…": "Choose file…",
     "ช่วงเวลา": "Time range",
@@ -169,8 +171,8 @@ EN = {
     "แนะนำ": "Recommended",
     "ไฟล์เล็ก": "Small file",
     "เสียงต้นฉบับ ไม่แปลง (เร็วสุด)": "Original audio, not converted (fastest)",
-    "MP4 · ทุกคลิป ({count} คลิป)": "MP4 · every video ({count} videos)",
-    "ทุกคลิป ({count} คลิป)": "Every video ({count} videos)",
+    "MP4 · คลิปที่เลือก": "MP4 · selected videos",
+    "คลิปที่เลือก": "Selected videos",
     "แม่นยำ": "Accurate",
     "เร็ว": "Fast",
     "แยกด้วย 2 โมเดลแล้วเฉลี่ยผล": "Separates with 2 models and averages the results",
@@ -263,12 +265,22 @@ EN = {
     "ปิดผลการแยกเสียงแล้ว (ไม่ได้บันทึก)": "Closed the separation result (not saved)",
     "เล่นไม่ได้: {e}": "Can't play: {e}",
     "เลือกทั้งเพลง": "Whole song",
+    "ลิงก์นี้อยู่ในเพลย์ลิสต์": "This link is part of a playlist",
+    "คลิปนี้คลิปเดียว": "Just this video",
+    "ทั้งเพลย์ลิสต์": "Whole playlist",
+    "ชื่อไฟล์": "File names",
+    "ระบุลำดับ": "Numbered",
+    "ชื่อเดิม": "Original",
+    "{title}  ·  {n} คลิป": "{title}  ·  {n} videos",
+    "จะโหลดคลิปเดียว หรือทั้งเพลย์ลิสต์?": "Download just this video, or the whole playlist?",
+    "คลิปในเพลย์ลิสต์ · เลือก {n} จาก {total}": "Playlist videos · {n} of {total} selected",
+    "เอาติ๊กออกทั้งหมด": "Clear all",
+    "ดูไม่ได้ (คลิปส่วนตัวหรือถูกลบ)": "Unavailable (private or deleted)",
     "ยังไม่พร้อม": "Not ready",
     "ไฟล์ของตัวแยกเสียงไม่ครบ ให้ติดตั้งโปรแกรมใหม่อีกครั้ง":
         "Some separator files are missing. Please reinstall the program",
     "{label}…  {pct}%  ({got} / {total})": "{label}…  {pct}%  ({got} / {total})",
     "แบบที่เลือกต้องโหลดชุด AI เพิ่มก่อน": "this choice needs the AI pack first",
-    "อัปเดต yt-dlp": "Update yt-dlp",
     "ส่วนเสริม": "Add-ons",
     "ยกเลิก": "Cancel",
     "ยกเลิกแล้ว": "Cancelled",
@@ -285,12 +297,14 @@ EN = {
     "✘ โหลดส่วนเสริมไม่สำเร็จ: ": "✘ Add-on download failed: ",
     "ส่วนเสริมที่มี: {names}": "Add-ons: {names}",
     "ยังไม่มีส่วนเสริม โหลดเพิ่มได้ที่หน้าแยกเสียง": "No add-ons yet. Download them on the Separate page",
-    "ถ้าโหลดจาก YouTube ไม่ได้ ให้กดอัปเดต yt-dlp": "If YouTube downloads stop working, press Update yt-dlp",
-    "กำลังอัปเดต yt-dlp…": "Updating yt-dlp…",
-    "กำลังอัปเดต yt-dlp": "Updating yt-dlp",
-    "✔ อัปเดต yt-dlp แล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่": "✔ yt-dlp updated. Restart the program to use it",
     "✘ อัปเดตไม่สำเร็จ: ": "✘ Update failed: ",
-    "ไม่พบ": "not found",
+    "อัปเดต": "Update",
+    "กำลังอัปเดต…": "Updating…",
+    "กำลังอัปเดต": "Updating",
+    "✔ อัปเดตแล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่": "✔ Updated. Restart the program to use the new version",
+    "อัปเดตแล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่": "Updated. Restart the program to use the new version",
+    "มีอัปเดตใหม่": "An update is available",
+    "เป็นรุ่นล่าสุดแล้ว": "Up to date",
     "ลบเสียงก้องในเสียงร้อง": "Remove reverb from vocals",
     "ลบเสียงซ่าในเสียงร้อง": "Remove noise from vocals",
     "แยกเสียงร้องหลักออกจากเสียงประสาน": "Split lead vocals from backing vocals",
@@ -327,7 +341,6 @@ EN = {
     "AI แยกเสียง: พร้อม · ใช้การ์ดจอ": "AI separator: ready · GPU",
     "AI แยกเสียง: พร้อม · ใช้ CPU": "AI separator: ready · CPU",
     "เครื่องมือ": "Tools",
-    "พบแล้ว": "found",
     "รอให้งานที่ทำอยู่เสร็จก่อน แล้วค่อยเปลี่ยนสี": "Wait for the current job to finish before changing the theme",
     "รอให้งานที่ทำอยู่เสร็จก่อน แล้วค่อยเปลี่ยนภาษา": "Wait for the current job to finish before changing the language",
     # เมนูคลิกขวา
@@ -593,11 +606,11 @@ def options_for_playlist(count: int) -> tuple[list, list]:
         main, tag = (T("ดีที่สุด"), "") if h is None else res_label(h)
         cap = f"[height<={h}]" if h else ""
         video.append({
-            "kind": "video", "main": main, "tag": tag, "detail": T("MP4 · ทุกคลิป ({count} คลิป)", count=count),
+            "kind": "video", "main": main, "tag": tag, "detail": T("MP4 · คลิปที่เลือก"),
             "size": "", "format": f"bv*{cap}+ba/b{cap}/b",
         })
     audio = [{
-        "kind": "mp3", "main": "MP3", "tag": f"{k} kbps", "detail": T("ทุกคลิป ({count} คลิป)", count=count), "size": "", "bitrate": k,
+        "kind": "mp3", "main": "MP3", "tag": f"{k} kbps", "detail": T("คลิปที่เลือก"), "size": "", "bitrate": k,
     } for k in ("320", "192", "128")]
     return video, audio
 
@@ -1687,6 +1700,12 @@ class App(ctk.CTk, *DND_BASES):
         self.has_gpu = bool(shutil.which("nvidia-smi"))  # การ์ดจอ NVIDIA
         self.pack_ok = full_ready()  # มีชุด AI เพิ่มแล้วหรือยัง
         self.device = cfg.get("device", "gpu") if self.has_gpu else "cpu"  # แยกเสียงด้วย gpu / cpu
+        self.pl_naming = cfg.get("pl_naming", "index") if cfg.get("pl_naming") in ("index", "plain") else "index"
+        self.choose = None  # ลิงก์ที่มีทั้งคลิปและเพลย์ลิสต์: รอให้เลือก (ลิงก์, ลิงก์เพลย์ลิสต์, ข้อมูลเพลย์ลิสต์, ลิงก์คลิป)
+        self.pl_entries: list = []
+        self.pl_sel: set = set()
+        self.latest = None  # yt-dlp รุ่นล่าสุดบน PyPI (None = ยังไม่รู้ / ไม่มีเน็ต)
+        self.updated = False
         self.extras = [x for x in cfg.get("extras", []) if x in dict(self.EXTRAS)]  # ทำเพิ่มหลังแยก
         self.sep_level = cfg.get("sep_level", "normal") if cfg.get("sep_level") in dict(SEP_LEVELS) else "normal"
         self.sep_format = cfg.get("sep_format", "MP3")  # ชนิดไฟล์ตอนบันทึกผลแยกเสียง
@@ -1713,11 +1732,13 @@ class App(ctk.CTk, *DND_BASES):
         self.setup_drop()
         self.after(100, self.pump)
         self.after(200, lambda: self.entry.focus_set())
+        threading.Thread(target=self.check_update, daemon=True).start()
 
     def build_ui(self):
         """สร้างหน้าตาทั้งหมด (เรียกซ้ำตอนเปลี่ยนธีม)"""
         R = RADIUS
         self.pages, self.chosen, self.rows = {}, {}, []
+        self.naming_btns = []
 
         # แถบสถานะล่างสุด (pack ก่อน ไม่ให้โดนเบียดตกขอบ)
         sbar = Box(self, bg=RAIL)
@@ -1820,8 +1841,22 @@ class App(ctk.CTk, *DND_BASES):
         ring.create_oval(S(2), S(2), S(82), S(82), fill=CARD_SEL, outline=LINE2, width=1)
         ring.create_text(S(42), S(43), text="\u2b07", fill=ACCENT, font=(SYMBOL, -S(34)))
         ring.pack()
-        L(mid, T("วางลิงก์ YouTube ในช่องด้านบน แล้วกดยืนยัน"), 16, "bold", color=TEXT).pack(pady=(S(14), S(4)))
-        L(mid, T("ได้ทั้งคลิปเดี่ยวและเพลย์ลิสต์  ·  ลากลิงก์มาวางในหน้าต่างก็ได้"), 12).pack()
+        L(mid, T("วางลิงก์ YouTube ในช่องด้านบน"), 16, "bold", color=TEXT).pack(pady=(S(14), S(4)))
+        L(mid, T("ได้ทั้งคลิปเดี่ยวและเพลย์ลิสต์"), 12).pack()
+
+        # ลิงก์มีทั้งคลิปและเพลย์ลิสต์: ให้เลือก
+        self.sec_choose, cb = self.section(content, T("ลิงก์นี้อยู่ในเพลย์ลิสต์"))
+        self.choose_lbl = L(cb, "", 14, "bold", color=TEXT, anchor="w", justify="left", wraplength=S(680))
+        self.choose_lbl.pack(fill="x")
+        crow = Box(cb)
+        crow.pack(fill="x", pady=(S(12), 0))
+        big = dict(height=40, corner_radius=20, font=F(14, "bold"))
+        ctk.CTkButton(crow, text=T("คลิปนี้คลิปเดียว"), width=170, fg_color=LINE, hover_color=LINE2, text_color=TEXT,
+                      command=self.choose_single, **big).pack(side="left")
+        ctk.CTkButton(crow, text=T("ทั้งเพลย์ลิสต์"), width=170, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                      text_color=ON_ACCENT, command=self.choose_playlist, **big).pack(side="left", padx=(S(10), 0))
+        self.naming_seg(crow).pack(side="right")
+        L(crow, T("ชื่อไฟล์"), 12).pack(side="right", padx=(0, S(8)))
 
         # แยกเสียงจากไฟล์ในเครื่อง
         self.sec_local, body_ = self.section(content, T("จากไฟล์ในเครื่อง"))
@@ -1900,6 +1935,21 @@ class App(ctk.CTk, *DND_BASES):
         L(self.trim_body, T("พิมพ์เวลาแบบ 01:30.250 (นาที:วินาที.มิลลิวินาที) แล้วกด Enter  ·  ลูกศรขึ้น/ลง ขยับ 0.1 วิ "
           "(Shift = 1 วิ, Ctrl = 0.01 วิ)"), 11,
           anchor="w").pack(fill="x")
+
+        # คลิปในเพลย์ลิสต์: ติ๊กเลือก (ค่าเริ่มต้นเลือกทั้งหมด)
+        self.sec_items, ib = self.section(content)
+        ih = Box(ib)
+        ih.pack(fill="x", pady=(0, S(8)))
+        self.items_lbl = L(ih, "", 12, "bold", anchor="w")
+        self.items_lbl.pack(side="left")
+        self.items_all = L(ih, "", 12, color=ACCENT, cursor="hand2")
+        self.items_all.pack(side="left", padx=(S(14), 0))
+        self.items_all.bind("<Button-1>", lambda _e: self.toggle_all_items())
+        self.naming_seg(ih).pack(side="right")
+        L(ih, T("ชื่อไฟล์"), 12).pack(side="right", padx=(0, S(8)))
+        self.items_box = ScrollList(ib, height=190)
+        self.items_box.pack(fill="x")
+        self.item_rows: dict = {}
 
         # แบบไฟล์ / โมเดล AI
         self.sec_format, fbody = self.section(content, None, rule=False, expand=True)
@@ -2053,14 +2103,15 @@ class App(ctk.CTk, *DND_BASES):
         ctk.CTkButton(sb, text=T("โฟลเดอร์โมเดล"), command=self.open_models, **(small | {"width": 110})).pack(side="right")
         sec, sb = self.section(sp, T("เครื่องมือ"), rule=False)
         sec.pack(fill="x")
-        ver = getattr(getattr(yt_dlp, "version", None), "__version__", "?")
-        ctk.CTkButton(sb, text=T("อัปเดต yt-dlp"), command=self.update_ytdlp,
-                      **(small | {"width": 110})).pack(side="right")
+        self.upd_btn = ctk.CTkButton(sb, text=T("อัปเดต"), command=self.update_ytdlp,
+                                     **(small | {"width": 90, "fg_color": ACCENT, "hover_color": ACCENT_HOVER,
+                                                 "text_color": ON_ACCENT}))
         tl = Box(sb)
         tl.pack(side="left", fill="x", expand=True)
-        L(tl, f"yt-dlp {ver}   ·   ffmpeg: {T('พบแล้ว') if self.ffmpeg else T('ไม่พบ')}", 13,
-          color=TEXT, anchor="w").pack(fill="x")
-        L(tl, T("ถ้าโหลดจาก YouTube ไม่ได้ ให้กดอัปเดต yt-dlp"), 12, anchor="w").pack(fill="x", pady=(S(4), 0))
+        L(tl, f"Melodrop {APP_VERSION}", 13, color=TEXT, anchor="w").pack(fill="x")
+        self.upd_lbl = L(tl, "", 12, anchor="w")
+        self.upd_lbl.pack(fill="x", pady=(S(4), 0))
+        self.paint_update()
 
         self.build_drop_cover()
         self.set_mode(self.mode)
@@ -2161,12 +2212,18 @@ class App(ctk.CTk, *DND_BASES):
         """จัดส่วนในหน้าดาวน์โหลด/แยกเสียงตามโหมดและว่ามีคลิปแล้วหรือยัง"""
         has = bool(self.info_url)
         sep = self.mode == "separate"
-        for sec in (self.sec_empty, self.sec_local, self.sec_clip, self.sec_trim, self.sec_format, self.sec_extra):
+        for sec in (self.sec_empty, self.sec_choose, self.sec_local, self.sec_clip, self.sec_items, self.sec_trim,
+                    self.sec_format, self.sec_extra):
             sec.pack_forget()
         if sep:
             self.sec_local.pack(fill="x")
+        if self.choose:  # รอให้เลือกคลิปเดียว/ทั้งเพลย์ลิสต์ ยังไม่แสดงอย่างอื่น
+            self.sec_choose.pack(fill="x")
+            has = False
         if has:
             self.sec_clip.pack(fill="x")
+            if self.is_playlist and not sep:
+                self.sec_items.pack(fill="x")
             if self.trim_ok:
                 self.sec_trim.pack(fill="x")
         # หน้าแยกเสียง: รายการโมเดลมีแถวเดียว ไม่ต้องสูง แล้วต่อด้วย "ทำเพิ่มหลังแยก"
@@ -2177,7 +2234,7 @@ class App(ctk.CTk, *DND_BASES):
                 self.sec_extra.pack(fill="x")
         elif has:
             self.sec_format.pack(fill="both", expand=True)
-        else:
+        elif not self.choose:
             self.sec_empty.pack(fill="both", expand=True)
         self.fmt_title.configure(text=T("โมเดล AI ที่ใช้แยก") if sep else T("แบบไฟล์"))
         if sep:
@@ -2227,7 +2284,7 @@ class App(ctk.CTk, *DND_BASES):
             text = T("แยกเสียงจากคลิปนี้") if self.url_sep_ok() else T("เลือกไฟล์แล้วแยกเสียง…")
             ok = True
         else:
-            text, ok = T("ดาวน์โหลด"), bool(self.selected)
+            text, ok = T("ดาวน์โหลด"), bool(self.selected) and not self.choose and not (self.is_playlist and not self.pl_sel)
         self.dl_btn.configure(text=text, state="normal" if ok and not self.busy else "disabled")
 
     # ---------- ไฟล์ของฉัน ----------
@@ -2417,7 +2474,7 @@ class App(ctk.CTk, *DND_BASES):
         try:
             row = self.chosen.get(self.TABS[2])
             data = {"folder": self.folder, "tab": self.dl_tab, "color": self.theme, "volume": self.volume,
-                    "sep_folder": self.sep_folder, "device": self.device, "lang": LANG,
+                    "sep_folder": self.sep_folder, "device": self.device, "lang": LANG, "pl_naming": self.pl_naming,
                     "extras": self.extras, "sep_format": self.sep_format, "sep_level": self.sep_level,
                     "mode": self.mode, "model": row.opt["model"] if row else ""}
             CONFIG.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -2588,10 +2645,39 @@ class App(ctk.CTk, *DND_BASES):
         self.bar.start()
         if self.page_key not in ("download", "separate"):
             self.set_mode(self.mode)
+        self.choose = None
         threading.Thread(target=self.fetch_worker, args=(url,), daemon=True).start()
 
-    def fetch_worker(self, url: str):
+    @staticmethod
+    def split_link(url: str):
+        """ลิงก์ YouTube ที่มีทั้ง v= และ list=  คืน (ลิงก์คลิป, ลิงก์เพลย์ลิสต์) ไม่ใช่คืน None"""
+        from urllib.parse import parse_qs, urlparse
+
+        u = urlparse(url.strip())
+        host = (u.netloc or "").lower()
+        if "youtube.com" not in host and "youtu.be" not in host:
+            return None
+        q = parse_qs(u.query)
+        vid = (q.get("v") or [u.path.strip("/") if "youtu.be" in host else ""])[0]
+        lst = (q.get("list") or [""])[0]
+        if not vid or not lst:
+            return None
+        return f"https://www.youtube.com/watch?v={vid}", f"https://www.youtube.com/playlist?list={lst}"
+
+    def fetch_worker(self, url: str, ask: bool = True):
         emit = self.events.put
+        both = self.split_link(url) if ask else None
+        if both:  # ถามก่อนว่าจะเอาคลิปเดียวหรือทั้งเพลย์ลิสต์
+            try:
+                opts = self.base_opts() | {"extract_flat": "in_playlist"}
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    pl = ydl.extract_info(both[1], download=False)
+                if pl.get("_type") == "playlist" and len([e for e in pl.get("entries") or [] if e]) > 1:
+                    emit(("choose", (url, both[1], pl, both[0])))
+                    return
+            except Exception:
+                pass  # อ่านเพลย์ลิสต์ไม่ได้ (เช่น เพลย์ลิสต์ส่วนตัว) ก็โหลดคลิปเดียวไป
+            url = both[0]
         try:
             opts = self.base_opts() | {"extract_flat": "in_playlist", "noplaylist": True}
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -2600,10 +2686,18 @@ class App(ctk.CTk, *DND_BASES):
         except Exception as e:
             emit(("fetch_error", str(e).replace("ERROR: ", "")))
             return
-        # รูปปก
+        self.load_thumb(info)
+
+    def load_thumb(self, info: dict):
+        """รูปปก (เพลย์ลิสต์ใช้รูปของคลิปแรกที่ดูได้)"""
+        emit = self.events.put
         try:
             thumb = None
-            if info.get("extractor_key") == "Youtube" and info.get("id"):
+            if info.get("_type") == "playlist":
+                first = next((e for e in info.get("entries") or [] if e and e.get("id") and e.get("title")), None)
+                if first:
+                    thumb = f"https://i.ytimg.com/vi/{first['id']}/mqdefault.jpg"
+            elif info.get("extractor_key") == "Youtube" and info.get("id"):
                 thumb = f"https://i.ytimg.com/vi/{info['id']}/mqdefault.jpg"
             thumb = thumb or info.get("thumbnail") or next(
                 (t.get("url") for t in reversed(info.get("thumbnails") or []) if t.get("url")), None)
@@ -2616,12 +2710,117 @@ class App(ctk.CTk, *DND_BASES):
         except Exception:
             pass
 
+    # ---------- เพลย์ลิสต์ ----------
+    def choose_single(self):
+        """เลือกโหลดคลิปเดียวจากลิงก์ที่มีทั้งคลิปและเพลย์ลิสต์"""
+        if not self.choose or self.busy:
+            return
+        video_url = self.choose[3]
+        self.choose = None
+        self.set_busy(True, fetching=True)
+        self.set_status(T("กำลังอ่านข้อมูลลิงก์…"))
+        self.bar.configure(mode="indeterminate")
+        self.bar.start()
+        threading.Thread(target=self.fetch_worker, args=(video_url, False), daemon=True).start()
+
+    def choose_playlist(self):
+        if not self.choose:
+            return
+        _url, pl_url, pl, _v = self.choose
+        self.choose = None
+        self.show_info(pl_url, pl)
+        threading.Thread(target=self.load_thumb, args=(pl,), daemon=True).start()
+
+    def naming_seg(self, parent):
+        """สวิตช์ชื่อไฟล์ของเพลย์ลิสต์: ระบุลำดับ (01 - ชื่อคลิป) / ชื่อเดิม"""
+        R = RADIUS
+        seg = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0, border_color=LINE)
+        if not hasattr(self, "naming_btns"):
+            self.naming_btns = []
+        for i, (key, label) in enumerate((("index", "ระบุลำดับ"), ("plain", "ชื่อเดิม"))):
+            b = ctk.CTkButton(seg, text=T(label), width=92, height=28, corner_radius=max(R - 3, 4), font=F(12, "bold"),
+                              command=lambda k=key: self.set_naming(k))
+            b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == 1 else 2), pady=4)
+            self.naming_btns.append((key, b))
+        self.paint_naming()
+        return seg
+
+    def set_naming(self, key: str):
+        self.pl_naming = key
+        self.paint_naming()
+        self.save_cfg()
+
+    def paint_naming(self):
+        for key, b in getattr(self, "naming_btns", []):
+            if not b.winfo_exists():
+                continue
+            on = key == self.pl_naming
+            b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED)
+
+    def pl_available(self) -> set:
+        """ลำดับคลิปที่ดูได้ (คลิปส่วนตัว/ถูกลบไม่มีชื่อ: เริ่มต้นไม่ติ๊ก และติ๊กไม่ได้)"""
+        return {i for i, e in enumerate(self.pl_entries, 1) if e.get("title")}
+
+    def build_items(self):
+        """รายการคลิปในเพลย์ลิสต์ แต่ละแถวกดเพื่อติ๊ก/เอาติ๊กออก"""
+        inner = self.items_box.inner
+        for w in inner.winfo_children():
+            w.destroy()
+        self.item_rows = {}
+        for i, e in enumerate(self.pl_entries, 1):
+            row = Box(inner)
+            row.pack(fill="x")
+            box = tk.Label(row, font=(SYMBOL, -S(16)), bg=BG, bd=0, cursor="hand2", width=2)
+            box.pack(side="left", padx=(S(2), S(6)))
+            num = L(row, f"{i:02d}", 12, anchor="w", width=3, cursor="hand2")
+            num.pack(side="left")
+            dur = L(row, human_time(e.get("duration")), 12, anchor="e", cursor="hand2")
+            dur.pack(side="right", padx=(S(8), S(6)))
+            title = (e.get("title") or T("ดูไม่ได้ (คลิปส่วนตัวหรือถูกลบ)"))[:110]
+            name = L(row, title, 13, color=TEXT, anchor="w", cursor="hand2")
+            name.pack(side="left", fill="x", expand=True, pady=S(3))
+            for w in (row, box, num, dur, name):
+                w.bind("<Button-1>", lambda _e, i=i: self.toggle_item(i))
+            self.item_rows[i] = (box, name)
+        self.paint_items()
+        self.items_box.to_top()
+
+    def paint_items(self):
+        ok = self.pl_available()
+        for i, (box, name) in self.item_rows.items():
+            on = i in self.pl_sel
+            dim = MUTED if i in ok else LINE2
+            box.configure(text="\u2611" if on else "\u2610", fg=ACCENT if on else dim)
+            name.configure(fg=TEXT if on else dim)
+        n, total = len(self.pl_sel), len(ok)
+        self.items_lbl.configure(text=T("คลิปในเพลย์ลิสต์ · เลือก {n} จาก {total}", n=n, total=total))
+        self.items_all.configure(text=T("เอาติ๊กออกทั้งหมด") if n == total else T("เลือกทั้งหมด"))
+        self.refresh_action()
+
+    def toggle_item(self, i: int):
+        if self.busy or i not in self.pl_available():
+            return
+        self.pl_sel ^= {i}
+        self.paint_items()
+
+    def toggle_all_items(self):
+        if self.busy:
+            return
+        ok = self.pl_available()
+        self.pl_sel = set() if self.pl_sel == ok else set(ok)
+        self.paint_items()
+
     def show_info(self, url: str, info: dict):
+        self.choose = None
         self.info_url = url
         self.last_info = (url, info)
         self.is_playlist = info.get("_type") == "playlist"
         if self.is_playlist:
-            count = len([e for e in info.get("entries") or [] if e])
+            self.pl_entries = [e for e in info.get("entries") or [] if e]
+            count = len(self.pl_entries)
+            self.pl_sel = self.pl_available()
+            self.build_items()
             video, audio = options_for_playlist(count)
             meta = T("เพลย์ลิสต์ · {count} คลิป", count=count) + (f" · {info.get('uploader')}" if info.get("uploader") else "")
         else:
@@ -2635,7 +2834,10 @@ class App(ctk.CTk, *DND_BASES):
             return
         self.title_lbl.configure(text=info.get("title") or url)
         self.meta_lbl.configure(text=meta)
-        self.thumb_lbl.configure(image=None, text="")
+        self.thumb_img = None  # ล้างรูปปกเก่าเป็นกรอบว่าง (รอรูปใหม่)
+        blank = Image.new("RGB", (32, 18), LINE)
+        self.thumb = ctk.CTkImage(light_image=blank, dark_image=blank, size=(160, 90))
+        self.thumb_lbl.configure(image=self.thumb, text="")
         self.info_title = info.get("title") or T("เสียง")
         self.build_pages({self.TABS[0]: video, self.TABS[1]: audio})
         self.setup_trim(info)
@@ -2800,7 +3002,8 @@ class App(ctk.CTk, *DND_BASES):
 
         name = "%(title)s.%(ext)s"
         if self.is_playlist:
-            name = "%(playlist_title)s/%(playlist_index)02d - %(title)s.%(ext)s"
+            name = "%(playlist_title)s/" + ("%(playlist_index)02d - " if self.pl_naming == "index" else "") \
+                + "%(title)s.%(ext)s"
         elif cut:  # ใส่ช่วงเวลาในชื่อไฟล์ (ชื่อไฟล์ใช้ : ไม่ได้)
             name = f"%(title)s ({cut_label(cut)}).%(ext)s"
         o = self.base_opts() | {
@@ -2811,6 +3014,8 @@ class App(ctk.CTk, *DND_BASES):
             "format_sort": ["res", "vcodec:h264", "acodec:m4a"],
             "ignoreerrors": self.is_playlist,  # เพลย์ลิสต์: คลิปไหนเสียข้ามไป
         }
+        if self.is_playlist and len(self.pl_sel) < len(self.pl_entries):  # เฉพาะคลิปที่ติ๊ก
+            o["playlist_items"] = ",".join(str(i) for i in sorted(self.pl_sel))
         if opt["kind"] == "video":
             o["format"] = opt["format"]
             o["merge_output_format"] = "mp4"
@@ -3078,19 +3283,69 @@ class App(ctk.CTk, *DND_BASES):
             raise RuntimeError(" ".join(tail)[-220:])
         return True
 
+    # ---------- อัปเดต (yt-dlp: ตัวโหลดจาก YouTube ซึ่ง YouTube เปลี่ยนระบบบ่อย) ----------
+    @staticmethod
+    def ytdlp_version() -> str:
+        try:
+            return md.version("yt-dlp")
+        except Exception:
+            return getattr(getattr(yt_dlp, "version", None), "__version__", "?")
+
+    @staticmethod
+    def ver_tuple(v: str) -> tuple:
+        return tuple(int(x) for x in re.findall(r"\d+", v))
+
+    def has_update(self) -> bool:
+        return bool(self.latest) and not self.updated and \
+            self.ver_tuple(self.latest) > self.ver_tuple(self.ytdlp_version())
+
+    def check_update(self):
+        """เธรดเบื้องหลัง: ถามรุ่นล่าสุดจาก PyPI (ไม่มีเน็ตก็เงียบไป)"""
+        try:
+            req = urllib.request.Request("https://pypi.org/pypi/yt-dlp/json", headers={"User-Agent": "Melodrop"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                self.events.put(("latest", json.load(r)["info"]["version"]))
+        except Exception:
+            pass
+
+    def paint_update(self):
+        if not hasattr(self, "upd_lbl"):
+            return
+        if self.updated:
+            text = T("อัปเดตแล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่")
+        elif self.has_update():
+            text = T("มีอัปเดตใหม่")
+        elif self.latest:
+            text = T("เป็นรุ่นล่าสุดแล้ว")
+        else:
+            text = ""
+        self.upd_lbl.configure(text=text, fg=ACCENT if self.has_update() else MUTED)
+        if text:
+            self.upd_lbl.pack(fill="x", pady=(S(4), 0))
+        else:
+            self.upd_lbl.pack_forget()
+        if self.has_update():
+            self.upd_btn.pack(side="right")
+        else:
+            self.upd_btn.pack_forget()
+
     def update_ytdlp(self):
         if self.busy:
             self.set_status(T("รอให้งานที่ทำอยู่เสร็จก่อน"), BAD)
             return
         self.cancel.clear()
         self.set_busy(True)
-        self.set_status(T("กำลังอัปเดต yt-dlp…"))
+        self.set_status(T("กำลังอัปเดต…"))
         self.events.put(("busy", None))
 
         def work():
             try:
-                ok = self.pip_run(["-U", "yt-dlp", "yt-dlp-ejs"], T("กำลังอัปเดต yt-dlp"))
-                self.events.put(("finish", (T("✔ อัปเดต yt-dlp แล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่") if ok
+                # ตอนรันจากโค้ด yt-dlp อยู่ในโฟลเดอร์ของผู้ใช้ (--user) ต้องอัปเดตที่เดียวกัน
+                user = ["--user"] if site.ENABLE_USER_SITE and yt_dlp.__file__.startswith(site.getusersitepackages()) else []
+                ok = self.pip_run(user + ["-U", "yt-dlp", "yt-dlp-ejs"], T("กำลังอัปเดต"))
+                if ok:
+                    self.events.put(("updated", None))
+                self.events.put(("finish", (T("✔ อัปเดตแล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่") if ok
                                             else T("หยุดแล้ว"), GOOD if ok else MUTED)))
             except Exception as e:
                 self.events.put(("finish", (T("✘ อัปเดตไม่สำเร็จ: ") + str(e)[:200], BAD)))
@@ -3269,6 +3524,20 @@ class App(ctk.CTk, *DND_BASES):
                     self.bar.set(0)
                     self.set_busy(False)
                     self.show_info(*val)
+                elif kind == "choose":
+                    self.end_bar()
+                    self.bar.set(0)
+                    self.set_busy(False)
+                    self.choose = val
+                    pl = val[2]
+                    n = len([e for e in pl.get("entries") or [] if e])
+                    self.choose_lbl.configure(text=T("{title}  ·  {n} คลิป", title=pl.get("title") or "", n=n))
+                    self.info_url = ""
+                    if self.page_key not in ("download", "separate"):
+                        self.set_mode(self.mode)
+                    self.layout()
+                    self.refresh_action()
+                    self.set_status(T("จะโหลดคลิปเดียว หรือทั้งเพลย์ลิสต์?"))
                 elif kind == "fetch_error":
                     self.end_bar()
                     self.bar.set(0)
@@ -3276,6 +3545,12 @@ class App(ctk.CTk, *DND_BASES):
                     self.set_status(T("✘ อ่านลิงก์ไม่ได้: ") + val[:200], BAD)
                 elif kind == "stoppable":
                     self.stop_btn.configure(state="normal")
+                elif kind == "latest":
+                    self.latest = val
+                    self.paint_update()
+                elif kind == "updated":
+                    self.updated = True
+                    self.paint_update()
                 elif kind == "addon":
                     key, frac = val
                     r = getattr(self, "addon_rows", {}).get(key)
