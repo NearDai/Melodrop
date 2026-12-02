@@ -97,6 +97,8 @@ app = OUT / "app"
 (app / "models").mkdir()
 for f in ("downloader.pyw", "separate.py", "mdx_onnx.py", "ai_pack.json", "app.ico"):
     shutil.copy2(SRC / f, app / f)
+for f in ("LICENSE", "THIRD_PARTY_NOTICES.md"):  # สัญญาอนุญาตของโปรแกรมและของที่แถมไปด้วย
+    shutil.copy2(SRC / f, OUT / f)
 shutil.copy2(SRC / "bin" / "ffmpeg.exe", app / "bin" / "ffmpeg.exe")
 shutil.copy2(r"C:\Program Files\nodejs\node.exe", app / "bin" / "node.exe")  # yt-dlp ใช้ถอดรหัส YouTube
 for f in (SRC / "models").iterdir():  # โมเดลเร็ว + ไฟล์ตั้งค่าเล็ก ๆ ของโมเดลอื่น (ตัว .ckpt โหลดทีหลัง)

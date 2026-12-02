@@ -60,3 +60,8 @@ python build_setup.py      :: ได้ E:\DAI\Melodrop-Setup\Melodrop-Setup.exe
 [python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator) ·
 [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) ·
 โมเดลโดย Kimberley Jensen, anvuew, aufr33, viperx และ UVR
+
+## สัญญาอนุญาต
+
+โค้ดของ Melodrop ใช้ [MIT License](LICENSE)
+ตัวติดตั้งมีโปรแกรมและไลบรารีของผู้อื่นติดไปด้วย (FFmpeg, Node.js, Python ฯลฯ) ดูรายละเอียดใน [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
