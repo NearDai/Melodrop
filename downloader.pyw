@@ -684,12 +684,17 @@ class RailItem(tk.Frame):
 class ScrollList(tk.Frame):
     """แทน CTkScrollableFrame ซึ่งสั่งวาดทั้งหน้าต่างใหม่ทุกครั้งที่แถบเลื่อนขยับ (ต้นเหตุที่หน้าต่างหน่วง)"""
 
-    def __init__(self, master, height: int):
+    _wheel_bound = False
+
+    def __init__(self, master, height: int, page: bool = False):
+        """page=True: ใช้ห่อทั้งหน้า เนื้อหายืดเต็มความสูงที่มี และมีแถบเลื่อนเฉพาะตอนหน้าต่างเตี้ยกว่าเนื้อหา"""
         super().__init__(master, bg=BG, bd=0, highlightthickness=0)
+        self.page = page
         self.THUMB, self.THUMB_HOVER = LINE2, MUTED
         self.canvas = tk.Canvas(self, bg=BG, bd=0, highlightthickness=0, height=S(height), yscrollincrement=S(24))
         self.bar = tk.Canvas(self, bg=BG, bd=0, highlightthickness=0, width=S(10), height=1)
-        self.bar.pack(side="right", fill="y", padx=(S(4), 0))
+        if not page:
+            self.bar.pack(side="right", fill="y", padx=(S(4), 0))
         self.canvas.pack(side="left", fill="both", expand=True)
         self.inner = Box(self.canvas)
         self.win = self.canvas.create_window(0, 0, anchor="nw", window=self.inner)
@@ -698,16 +703,60 @@ class ScrollList(tk.Frame):
         self.drag = None
 
         self.inner.bind("<Configure>", lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.win, width=e.width))
+        self.canvas.bind("<Configure>", self.on_canvas)
         self.canvas.configure(yscrollcommand=self.set_span)
         self.bar.bind("<Configure>", lambda _e: self.draw_thumb())
         self.bar.bind("<Button-1>", self.press)
         self.bar.bind("<B1-Motion>", self.motion)
         self.bar.bind("<Enter>", lambda _e: self.bar.itemconfigure(self.thumb, fill=self.THUMB_HOVER))
         self.bar.bind("<Leave>", lambda _e: self.bar.itemconfigure(self.thumb, fill=self.THUMB))
-        # ล้อเมาส์ทำงานเฉพาะตอนเมาส์อยู่บนรายการ
-        self.bind("<Enter>", lambda _e: self.bind_all("<MouseWheel>", self.wheel))
-        self.bind("<Leave>", lambda _e: self.unbind_all("<MouseWheel>"))
+        # ล้อเมาส์: ตัวจัดการเดียวทั้งโปรแกรม เลื่อนรายการที่อยู่ใต้เมาส์ (ซ้อนกันได้ ข้างในก่อน)
+        if not ScrollList._wheel_bound:
+            ScrollList._wheel_bound = True
+            self.bind_all("<MouseWheel>", ScrollList.on_wheel, add="+")
+        if page:
+            self.fit_size = None
+            self.after(200, self.watch)
+
+    def on_canvas(self, e):
+        self.canvas.itemconfigure(self.win, width=e.width)
+        if self.page:
+            self.fit()
+
+    def fit(self):
+        """ทั้งหน้า: ความสูงเนื้อหา = มากกว่าระหว่างพื้นที่ที่มี กับที่เนื้อหาต้องการ"""
+        ch, rh = self.canvas.winfo_height(), self.inner.winfo_reqheight()
+        self.fit_size = (ch, rh)
+        self.canvas.itemconfigure(self.win, height=max(ch, rh))
+        need = rh > ch + 1
+        if need and not self.bar.winfo_manager():
+            self.bar.pack(side="right", fill="y", padx=(S(2), S(2)), before=self.canvas)
+        elif not need and self.bar.winfo_manager():
+            self.bar.pack_forget()
+            self.canvas.yview_moveto(0)
+
+    def watch(self):
+        """เนื้อหาเปลี่ยน (เปิด/ปิดส่วนต่าง ๆ) ความสูงที่ต้องการก็เปลี่ยน: ปรับให้เอง"""
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if self.fit_size != (self.canvas.winfo_height(), self.inner.winfo_reqheight()):
+            self.fit()
+        self.after(250, self.watch)
+
+    @staticmethod
+    def on_wheel(e):
+        try:
+            w = e.widget.winfo_toplevel().winfo_containing(e.x_root, e.y_root)
+        except (tk.TclError, AttributeError, KeyError):
+            return
+        while w is not None:
+            if isinstance(w, ScrollList) and w.scrollable():
+                w.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+                return "break"
+            w = getattr(w, "master", None)
 
     def scrollable(self) -> bool:
         return self.span[1] - self.span[0] < 0.999
@@ -740,10 +789,6 @@ class ScrollList(tk.Frame):
         if self.drag:
             y, first = self.drag
             self.canvas.yview_moveto(first + (e.y - y) / max(self.bar.winfo_height(), 1))
-
-    def wheel(self, e):
-        if self.scrollable():
-            self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
 
     def to_top(self):
         self.canvas.yview_moveto(0)
@@ -1725,7 +1770,7 @@ class App(ctk.CTk, *DND_BASES):
         if ICON_FILE.exists():
             self.iconbitmap(str(ICON_FILE))
         self.geometry("860x880")
-        self.minsize(720, 700)
+        self.minsize(640, 440)
         self.build_ui()
         if not self.ffmpeg:
             self.set_status(T("⚠ ไม่พบ ffmpeg: แปลง MP3 และรวมไฟล์ความชัดสูงจะทำไม่ได้ ให้รัน setup.bat"), BAD)
@@ -1830,8 +1875,9 @@ class App(ctk.CTk, *DND_BASES):
         self.bar.set(0)
         self.bar.pack(fill="x", pady=(S(12), 0))
 
-        content = self.content = Box(work)
-        content.pack(fill="both", expand=True)
+        self.content_scroll = ScrollList(work, 100, page=True)
+        self.content_scroll.pack(fill="both", expand=True)
+        content = self.content = self.content_scroll.inner
 
         # ยังไม่มีลิงก์
         self.sec_empty = Box(content)
@@ -2077,6 +2123,9 @@ class App(ctk.CTk, *DND_BASES):
         self.palette_dot(shead).pack(side="right", padx=S(18))
         L(shead, T("ตั้งค่า"), 17, "bold", color=TEXT, bg=CARD).pack(side="left", padx=S(18), pady=S(17))
         Rule(sp, LINE2).pack(fill="x")
+        sp_scroll = ScrollList(sp, 100, page=True)
+        sp_scroll.pack(fill="both", expand=True)
+        sp = sp_scroll.inner
         sec, sb = self.section(sp, T("ที่บันทึกไฟล์"))
         sec.pack(fill="x")
         ctk.CTkButton(sb, text=T("เปิด"), command=self.open_folder, **small).pack(side="right", padx=(6, 0))
@@ -2178,6 +2227,8 @@ class App(ctk.CTk, *DND_BASES):
                 p.pack_forget()
         if not page.winfo_ismapped():
             page.pack(fill="both", expand=True)
+        if key in ("download", "separate") and key != self.page_key:  # เปลี่ยนหน้า: เริ่มที่บนสุด
+            self.content_scroll.to_top()
         self.page_key = key
         if key in ("download", "separate"):
             self.mode = key
