@@ -47,6 +47,8 @@ MEDIA_EXT = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac", 
 BIN_DIR = APP_DIR / "bin"
 CONFIG = APP_DIR / "config.json"
 APP_VERSION = "1.1"
+RELEASES_API = "https://api.github.com/repos/NearDai/Melodrop/releases/latest"
+RELEASES_PAGE = "https://github.com/NearDai/Melodrop/releases/latest"
 ICON_FILE = APP_DIR / "app.ico"
 DEFAULT_FOLDER = Path.home() / "Downloads" / "Melodrop"
 
@@ -305,6 +307,15 @@ EN = {
     "อัปเดตแล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่": "Updated. Restart the program to use the new version",
     "มีอัปเดตใหม่": "An update is available",
     "เป็นรุ่นล่าสุดแล้ว": "Up to date",
+    "เช็กอัปเดต": "Check for updates",
+    "กำลังเช็กอัปเดต…": "Checking for updates…",
+    "มี Melodrop รุ่นใหม่ {v}": "Melodrop {v} is available",
+    "เช็กไม่ได้ ตรวจการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่": "Couldn't check. Check your internet connection and try again",
+    "อัปเดต Melodrop": "Update Melodrop",
+    "ดาวน์โหลดและติดตั้ง Melodrop {v}?\nโปรแกรมจะปิดเองตอนเริ่มติดตั้ง (การตั้งค่าและส่วนเสริมยังอยู่ครบ)":
+        "Download and install Melodrop {v}?\nThe program closes when setup starts (settings and add-ons are kept)",
+    "กำลังโหลด Melodrop {v}…  {pct}%": "Downloading Melodrop {v}…  {pct}%",
+    "โหลดไม่ครบ": "Download incomplete",
     "ลบเสียงก้องในเสียงร้อง": "Remove reverb from vocals",
     "ลบเสียงซ่าในเสียงร้อง": "Remove noise from vocals",
     "แยกเสียงร้องหลักออกจากเสียงประสาน": "Split lead vocals from backing vocals",
@@ -2095,7 +2106,10 @@ class App(ctk.CTk, *DND_BASES):
         self.pl_entries: list = []
         self.pl_sel: set = set()
         self.latest = None  # yt-dlp รุ่นล่าสุดบน PyPI (None = ยังไม่รู้ / ไม่มีเน็ต)
+        self.app_latest = None  # Melodrop รุ่นล่าสุดบน GitHub Releases {"version", "url", "size", "page"}
         self.updated = False
+        self.checking = False  # กำลังเช็กอัปเดต (กดปุ่มเช็ก)
+        self.check_state = ""  # "" ยังไม่ได้กดเช็ก / "ok" เช็กแล้ว / "fail" เช็กไม่ได้
         self.extras = [x for x in cfg.get("extras", []) if x in dict(self.EXTRAS)]  # ทำเพิ่มหลังแยก
         self.sep_level = cfg.get("sep_level", "normal") if cfg.get("sep_level") in dict(SEP_LEVELS) else "normal"
         self.sep_format = cfg.get("sep_format", "MP3")  # ชนิดไฟล์ตอนบันทึกผลแยกเสียง
@@ -2126,7 +2140,7 @@ class App(ctk.CTk, *DND_BASES):
         self.setup_drop()
         self.after(100, self.pump)
         self.after(200, lambda: self.entry.focus_set())
-        threading.Thread(target=self.check_update, daemon=True).start()
+        self.start_check(False)
 
     def build_ui(self):
         """สร้างหน้าตาทั้งหมด (เรียกซ้ำตอนเปลี่ยนธีม)"""
@@ -2535,7 +2549,10 @@ class App(ctk.CTk, *DND_BASES):
         ctk.CTkButton(sb, text=T("โฟลเดอร์โมเดล"), command=self.open_models, **(small | {"width": 110})).pack(side="right")
         sec, sb = self.section(sp, T("เครื่องมือ"), rule=False)
         sec.pack(fill="x")
-        self.upd_btn = ctk.CTkButton(sb, text=T("อัปเดต"), command=self.update_ytdlp,
+        self.chk_btn = ctk.CTkButton(sb, text=T("เช็กอัปเดต"), command=lambda: self.start_check(True),
+                                     **(small | {"width": 100}))
+        self.chk_btn.pack(side="right")
+        self.upd_btn = ctk.CTkButton(sb, text=T("อัปเดต"), command=self.do_update,
                                      **(small | {"width": 90, "fg_color": ACCENT, "hover_color": ACCENT_HOVER,
                                                  "text_color": ON_ACCENT}))
         tl = Box(sb)
@@ -3873,38 +3890,143 @@ class App(ctk.CTk, *DND_BASES):
         return tuple(int(x) for x in re.findall(r"\d+", v))
 
     def has_update(self) -> bool:
+        """yt-dlp มีรุ่นใหม่"""
         return bool(self.latest) and not self.updated and \
             self.ver_tuple(self.latest) > self.ver_tuple(self.ytdlp_version())
 
-    def check_update(self):
-        """เธรดเบื้องหลัง: ถามรุ่นล่าสุดจาก PyPI (ไม่มีเน็ตก็เงียบไป)"""
-        try:
-            req = urllib.request.Request("https://pypi.org/pypi/yt-dlp/json", headers={"User-Agent": "Melodrop"})
+    def app_update(self) -> bool:
+        """ตัวโปรแกรม Melodrop มีรุ่นใหม่ใน GitHub Releases"""
+        return bool(self.app_latest) and self.ver_tuple(self.app_latest["version"]) > self.ver_tuple(APP_VERSION)
+
+    @staticmethod
+    def installed() -> bool:
+        """ลงจากตัวติดตั้ง (มีตัวถอนการติดตั้งข้าง Melodrop.exe) ไม่ใช่รันจากโค้ด"""
+        return (APP_DIR.parent / "Melodrop.exe").exists() and any(APP_DIR.parent.glob("unins*.exe"))
+
+    def start_check(self, manual: bool):
+        if self.checking:
+            return
+        self.checking = manual
+        self.paint_update()
+        threading.Thread(target=self.check_update, args=(manual,), daemon=True).start()
+
+    def check_update(self, manual: bool = False):
+        """เธรดเบื้องหลัง: รุ่นล่าสุดของ yt-dlp (PyPI) และของ Melodrop (GitHub Releases)
+        เปิดโปรแกรม: เช็กเงียบ ๆ  กดปุ่มเช็ก: บอกผลเสมอ (ไม่มีเน็ตก็บอก)"""
+        def get(url):
+            req = urllib.request.Request(url, headers={"User-Agent": "Melodrop", "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=30) as r:
-                self.events.put(("latest", json.load(r)["info"]["version"]))
+                return json.load(r)
+
+        yt, app_info, ok = None, None, False
+        try:
+            yt = get("https://pypi.org/pypi/yt-dlp/json")["info"]["version"]
+            ok = True
         except Exception:
             pass
+        try:
+            rel = get(RELEASES_API)
+            ok = True
+            exe = next((a for a in rel.get("assets") or [] if a.get("name", "").lower().endswith(".exe")), None)
+            app_info = {"version": (rel.get("tag_name") or "").lstrip("vV"), "page": rel.get("html_url") or RELEASES_PAGE,
+                        "url": exe and exe.get("browser_download_url"), "size": exe and exe.get("size")}
+        except urllib.error.HTTPError as e:  # 404 = ยังไม่มี Release
+            ok = ok or e.code == 404
+        except Exception:
+            pass
+        self.events.put(("latest", (yt, app_info, ok, manual)))
 
     def paint_update(self):
         if not hasattr(self, "upd_lbl"):
             return
-        if self.updated:
+        news = self.app_update() or self.has_update()
+        if self.checking:
+            text = T("กำลังเช็กอัปเดต…")
+        elif self.updated:
             text = T("อัปเดตแล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่")
+        elif self.app_update():
+            text = T("มี Melodrop รุ่นใหม่ {v}", v=self.app_latest["version"])
         elif self.has_update():
             text = T("มีอัปเดตใหม่")
-        elif self.latest:
+        elif self.check_state == "fail":
+            text = T("เช็กไม่ได้ ตรวจการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่")
+        elif self.check_state == "ok":
             text = T("เป็นรุ่นล่าสุดแล้ว")
         else:
             text = ""
-        self.upd_lbl.configure(text=text, fg=ACCENT if self.has_update() else MUTED)
+        self.upd_lbl.configure(text=text, fg=ACCENT if news else BAD if self.check_state == "fail" else MUTED)
         if text:
             self.upd_lbl.pack(fill="x", pady=(S(4), 0))
         else:
             self.upd_lbl.pack_forget()
-        if self.has_update():
-            self.upd_btn.pack(side="right")
+        self.chk_btn.configure(state="disabled" if self.checking else "normal")
+        if news and not self.updated:
+            self.upd_btn.pack(side="right", padx=(0, S(8)))
         else:
             self.upd_btn.pack_forget()
+
+    def do_update(self):
+        """ปุ่มอัปเดต: มี Melodrop รุ่นใหม่ = ติดตั้งรุ่นใหม่  ไม่งั้น = อัปเดต yt-dlp"""
+        if self.app_update():
+            self.update_app()
+        else:
+            self.update_ytdlp()
+
+    def update_app(self):
+        info = self.app_latest
+        if not self.installed() or not info.get("url"):  # รันจากโค้ด / Release ไม่มีตัวติดตั้ง: เปิดหน้าเว็บแทน
+            import webbrowser
+
+            webbrowser.open(info.get("page") or RELEASES_PAGE)
+            return
+        if self.busy:
+            self.set_status(T("รอให้งานที่ทำอยู่เสร็จก่อน"), BAD)
+            return
+        if not messagebox.askyesno(
+                T("อัปเดต Melodrop"),
+                T("ดาวน์โหลดและติดตั้ง Melodrop {v}?\nโปรแกรมจะปิดเองตอนเริ่มติดตั้ง (การตั้งค่าและส่วนเสริมยังอยู่ครบ)",
+                  v=info["version"]), parent=self):
+            return
+        self.cancel.clear()
+        self.set_busy(True)
+        self.bar.set(0)
+        self.events.put(("stoppable", None))
+
+        def work():
+            dest = Path(tempfile.gettempdir()) / f"Melodrop-Setup-{info['version']}.exe"
+            part = dest.with_suffix(".part")
+            try:
+                req = urllib.request.Request(info["url"], headers={"User-Agent": "Melodrop"})
+                with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
+                    total = int(r.headers.get("Content-Length") or info.get("size") or 0)
+                    got = 0
+                    while True:
+                        if self.cancel.is_set():
+                            raise yt_dlp.utils.DownloadCancelled()
+                        chunk = r.read(1 << 18)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        got += len(chunk)
+                        if total:
+                            self.events.put(("progress", got / total))
+                            self.events.put(("status", T("กำลังโหลด Melodrop {v}…  {pct}%", v=info["version"],
+                                                         pct=f"{got / total * 100:.0f}")))
+                if total and got < total:
+                    raise RuntimeError(T("โหลดไม่ครบ"))
+                os.replace(part, dest)
+                self.events.put(("run_setup", str(dest)))
+            except yt_dlp.utils.DownloadCancelled:
+                self.events.put(("finish", (T("หยุดแล้ว"), MUTED)))
+            except Exception as e:
+                self.events.put(("finish", (T("✘ อัปเดตไม่สำเร็จ: ") + str(e)[:200], BAD)))
+            finally:
+                try:
+                    part.unlink()
+                except OSError:
+                    pass
+
+        threading.Thread(target=work, daemon=True).start()
 
     def update_ytdlp(self):
         if self.busy:
@@ -4125,8 +4247,24 @@ class App(ctk.CTk, *DND_BASES):
                 elif kind == "stoppable":
                     self.stop_btn.configure(state="normal")
                 elif kind == "latest":
-                    self.latest = val
+                    yt, app_info, ok, manual = val
+                    self.latest = yt or self.latest
+                    self.app_latest = app_info or self.app_latest
+                    if manual:
+                        self.checking = False
+                        self.check_state = "ok" if ok else "fail"
+                    elif ok and (self.app_update() or self.has_update()):
+                        self.check_state = "ok"
                     self.paint_update()
+                elif kind == "run_setup":  # เปิดตัวติดตั้งรุ่นใหม่ แล้วปิดโปรแกรมให้ติดตั้งทับได้
+                    try:
+                        subprocess.Popen([val, "/SP-"], close_fds=True)
+                    except OSError as e:
+                        self.end_bar()
+                        self.set_busy(False)
+                        self.set_status(T("✘ อัปเดตไม่สำเร็จ: ") + str(e)[:200], BAD)
+                    else:
+                        self.after(300, self.destroy)
                 elif kind == "updated":
                     self.updated = True
                     self.paint_update()
