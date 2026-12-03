@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import re
+import ctypes
 import importlib.metadata as md
 import shutil
 import site
@@ -45,7 +46,7 @@ MEDIA_EXT = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac", 
              ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".flv", ".m4v", ".3gp", ".ts"}
 BIN_DIR = APP_DIR / "bin"
 CONFIG = APP_DIR / "config.json"
-APP_VERSION = "1.0"
+APP_VERSION = "1.1"
 ICON_FILE = APP_DIR / "app.ico"
 DEFAULT_FOLDER = Path.home() / "Downloads" / "Melodrop"
 
@@ -249,7 +250,7 @@ EN = {
     "ได้ยิน: ": "Hearing: ",
     "เงียบ": "Silence",
     "เสียงร้องอย่างเดียว": "Vocals only",
-    "ดนตรีอย่างเดียว (คาราโอเกะ)": "Music only (karaoke)",
+    "ดนตรีอย่างเดียว": "Music only",
     "เสียงร้อง {v}% · ดนตรี {m}%": "Vocals {v}% · music {m}%",
     "ยังไม่ได้บันทึก": "Not saved yet",
     "บันทึกไฟล์ที่เลือก": "Save selected",
@@ -264,7 +265,6 @@ EN = {
         "The separated files haven't been saved.\nClose anyway? (the result will be lost)",
     "ปิดผลการแยกเสียงแล้ว (ไม่ได้บันทึก)": "Closed the separation result (not saved)",
     "เล่นไม่ได้: {e}": "Can't play: {e}",
-    "เลือกทั้งเพลง": "Whole song",
     "ลิงก์นี้อยู่ในเพลย์ลิสต์": "This link is part of a playlist",
     "คลิปนี้คลิปเดียว": "Just this video",
     "ทั้งเพลย์ลิสต์": "Whole playlist",
@@ -317,11 +317,14 @@ EN = {
     "ร้อง": "vocals",
     "ประสาน": "backing",
     "คาราโอเกะ": "Karaoke",
-    "คาราโอเกะ (เหลือเสียงประสาน)": "Karaoke (backing vocals kept)",
     "ชนิดไฟล์": "File type",
     "แบบที่ปรับไว้ ({parts})": "Current mix ({parts})",
     " (มิกซ์ {parts})": " (mix {parts})",
-    "ลากขอบซ้าย/ขวาของกรอบเพื่อเลือกช่วงที่จะเอา": "Drag the frame's left/right edges to pick the part to keep",
+    "ลากที่จับใต้คลื่นเสียงเพื่อเลือกช่วง": "Drag the handles under the waveform to pick a part",
+    "ประเภทไฟล์": "File type",
+    "MP4 วิดีโอ": "MP4 video",
+    "ความละเอียด": "Resolution",
+    "ประมาณ {s}": "About {s}",
     "ช่วงที่เลือก: ทั้งเพลง ({c})": "Selection: whole song ({c})",
     "ช่วงที่เลือก {a} – {b}  ({c})": "Selection {a} – {b}  ({c})",
     # ไฟล์ของฉัน
@@ -742,7 +745,7 @@ class ScrollList(tk.Frame):
                 return
         except tk.TclError:
             return
-        if self.fit_size != (self.canvas.winfo_height(), self.inner.winfo_reqheight()):
+        if self.fit_size !=(self.canvas.winfo_height(), self.inner.winfo_reqheight()):
             self.fit()
         self.after(250, self.watch)
 
@@ -958,7 +961,7 @@ def hear_text(v: int, m: int) -> str:
     if m < 3:
         return T("เสียงร้องอย่างเดียว")
     if v < 3:
-        return T("ดนตรีอย่างเดียว (คาราโอเกะ)")
+        return T("ดนตรีอย่างเดียว")
     return T("เสียงร้อง {v}% · ดนตรี {m}%", v=v, m=m)
 
 
@@ -1006,14 +1009,15 @@ class StepWedge(tk.Canvas):
 
 class MixWave(tk.Canvas):
     """เส้นเสียงรวมสองสี: ดนตรีอยู่ล่าง เสียงร้องซ้อนบน สูงตามความดังที่ตั้งไว้
-    มีกรอบเลือกช่วง: ลากขอบซ้าย/ขวาเพื่อเลือกส่วนที่จะเอา (นอกกรอบจะจางลง)  คลิกที่อื่น = ข้ามไปตรงนั้น"""
-
-    GRAB = 9  # ระยะ (px) รอบขอบกรอบที่ถือว่าจับขอบ
+    มีกรอบเลือกช่วง (นอกกรอบจะจางลง): ที่จับซ้าย/ขวาอยู่แถบใต้คลื่นเสียง
+    คลิกบนคลื่นเสียง = เล่นตรงนั้นเสมอ (ไม่โดนกรอบ)"""
 
     def __init__(self, master, layers, on_click, on_select=None, min_gap=0.02, height=110, bg=None):
-        """layers = [(คีย์, peaks, สี), ...] เรียงจากชั้นล่างขึ้นบน"""
+        """layers = [(คีย์, peaks, สี), ...] เรียงจากชั้นล่างขึ้นบน  height = ความสูงส่วนคลื่นเสียง"""
         bg = bg or BG
-        super().__init__(master, height=S(height), bg=bg, bd=0, highlightthickness=0, cursor="hand2")
+        self.wh, self.rail = S(height), S(26)  # คลื่นเสียง / แถบที่จับด้านล่าง
+        self.bgc = bg
+        super().__init__(master, height=self.wh + self.rail, bg=bg, bd=0, highlightthickness=0, cursor="hand2")
         top = max([float(p.max()) for _k, p, _c in layers] + [1.0])
         self.order = [k for k, _p, _c in layers]
         self.src = {k: p / top for k, p, _c in layers}
@@ -1038,7 +1042,7 @@ class MixWave(tk.Canvas):
         import numpy as np
 
         self.delete("all")
-        w, h = self.winfo_width(), self.winfo_height()
+        w, h = self.winfo_width(), self.wh
         n = max(w // self.step, 1)
         for k in self.order:
             edges = (np.arange(n) * len(self.src[k]) / n).astype(int)
@@ -1046,24 +1050,33 @@ class MixWave(tk.Canvas):
             self.items[k] = [self.create_line(0, 0, 0, 0, width=max(S(2), 1)) for _ in range(n)]
         self.state = [None] * n
         self.head = self.create_line(0, 0, 0, h, width=S(2), fill=TEXT)
-        # กรอบ: เส้นบน/ล่าง + ขอบจับซ้าย/ขวา
+        # กรอบ: เส้นบน/ล่าง/ซ้าย/ขวา บนคลื่นเสียง + ที่จับในแถบด้านล่าง
         lw = max(S(2), 2)
         self.f_top = self.create_line(0, 0, 0, 0, width=lw, fill=TEXT)
         self.f_bot = self.create_line(0, 0, 0, 0, width=lw, fill=TEXT)
-        self.h_left = self.create_rectangle(0, 0, 0, 0, fill=TEXT, outline="")
-        self.h_right = self.create_rectangle(0, 0, 0, 0, fill=TEXT, outline="")
-        self.g_left = [self.create_line(0, 0, 0, 0, fill=BG) for _ in range(2)]
-        self.g_right = [self.create_line(0, 0, 0, 0, fill=BG) for _ in range(2)]
+        self.f_left = self.create_line(0, 0, 0, 0, width=lw, fill=TEXT)
+        self.f_right = self.create_line(0, 0, 0, 0, width=lw, fill=TEXT)
+        self.r_line = self.create_line(0, 0, 0, 0, width=lw, fill=LINE2)
+        self.h_left = self.create_line(0, 0, 0, 0, width=S(15), fill=TEXT, capstyle="round")
+        self.h_right = self.create_line(0, 0, 0, 0, width=S(15), fill=TEXT, capstyle="round")
+        self.g_left = [self.create_line(0, 0, 0, 0, fill=self.bgc) for _ in range(2)]
+        self.g_right = [self.create_line(0, 0, 0, 0, fill=self.bgc) for _ in range(2)]
         self.heights()
         self.draw_frame()
         self.paint(self.frac)
+
+    def set_height(self, h: int):
+        """ความสูงส่วนคลื่นเสียง (Configure จะวาดใหม่ให้เอง)"""
+        if h != self.wh:
+            self.wh = h
+            self.configure(height=h + self.rail)
 
     def set_gains(self, gains: dict):
         self.gain = dict(gains)
         self.heights()
 
     def heights(self):
-        mid = self.winfo_height() / 2
+        mid = self.wh / 2
         for k, items in self.items.items():
             g = self.gain[k]
             for i, (it, a) in enumerate(zip(items, self.amps.get(k, []))):
@@ -1074,17 +1087,23 @@ class MixWave(tk.Canvas):
     def draw_frame(self):
         if self.head is None:
             return
-        w, h = self.winfo_width(), self.winfo_height()
-        hw = S(7)
+        w, h = self.winfo_width(), self.wh
         x0, x1 = self.sel[0] * w, self.sel[1] * w
+        e0, e1 = max(x0, 1), min(x1, w - 1)  # เส้นขอบไม่หลุดขอบภาพตอนอยู่สุดซ้าย/ขวา
         self.coords(self.f_top, x0, 1, x1, 1)
         self.coords(self.f_bot, x0, h - 1, x1, h - 1)
-        # ขอบซ้ายอยู่ด้านในกรอบ ขอบขวาก็อยู่ด้านใน (ไม่ล้นหน้าจอตอนอยู่สุดขอบ)
-        self.coords(self.h_left, x0, 0, x0 + hw, h)
-        self.coords(self.h_right, x1 - hw, 0, x1, h)
-        for g, xc in ((self.g_left, x0 + hw / 2), (self.g_right, x1 - hw / 2)):
+        self.coords(self.f_left, e0, 0, e0, h)
+        self.coords(self.f_right, e1, 0, e1, h)
+        # ที่จับ: แคปซูลในแถบล่าง (อยู่ในจอเสมอแม้กรอบชนขอบ)
+        r = S(8)
+        g0, g1 = min(max(x0, r), w - r), min(max(x1, r), w - r)
+        top, bot = h + S(6), h + self.rail - S(6)
+        self.coords(self.r_line, g0, (top + bot) / 2, g1, (top + bot) / 2)
+        self.coords(self.h_left, g0, top, g0, bot)
+        self.coords(self.h_right, g1, top, g1, bot)
+        for g, xc in ((self.g_left, g0), (self.g_right, g1)):
             for j, dx in enumerate((-1.5, 1.5)):
-                self.coords(g[j], xc + dx, h / 2 - S(6), xc + dx, h / 2 + S(6))
+                self.coords(g[j], xc + dx, (top + bot) / 2 - S(4), xc + dx, (top + bot) / 2 + S(4))
 
     def paint(self, frac: float):
         self.frac = frac
@@ -1101,7 +1120,7 @@ class MixWave(tk.Canvas):
                 for k, items in self.items.items():
                     self.itemconfigure(items[i], fill=self.cols[k][st])
         x = frac * self.winfo_width()
-        self.coords(self.head, x, 0, x, self.winfo_height())
+        self.coords(self.head, x, 0, x, self.wh)
 
     def set_selection(self, lo: float, hi: float):
         self.sel = [lo, hi]
@@ -1109,20 +1128,25 @@ class MixWave(tk.Canvas):
         self.paint(self.frac)
 
     # ----- เมาส์ -----
-    def edge_at(self, x: float):
-        w = max(self.winfo_width(), 1)
-        d0, d1 = abs(x - self.sel[0] * w - S(3)), abs(x - self.sel[1] * w + S(3))
-        if min(d0, d1) > S(self.GRAB):
+    def edge_at(self, x: float, y: float):
+        """แถบล่าง: ขอบที่ใกล้ที่สุด (0 ซ้าย / 1 ขวา)  บนคลื่นเสียง: None"""
+        if y < self.wh:
             return None
-        return 0 if d0 <= d1 else 1
+        w = max(self.winfo_width(), 1)
+        d0, d1 = abs(x - self.sel[0] * w), abs(x - self.sel[1] * w)
+        if d0 == d1:  # สองขอบซ้อนกัน: ไปทางที่ลาก
+            return 0 if x < self.sel[0] * w else 1
+        return 0 if d0 < d1 else 1
 
     def hover(self, e):
-        self.configure(cursor="sb_h_double_arrow" if self.edge_at(e.x) is not None else "hand2")
+        self.configure(cursor="sb_h_double_arrow" if e.y >= self.wh else "hand2")
 
     def press(self, e):
-        self.grab = self.edge_at(e.x)
+        self.grab = self.edge_at(e.x, e.y)
         if self.grab is None:
             self.on_click(min(max(e.x / max(self.winfo_width(), 1), 0.0), 1.0))
+        else:
+            self.drag(e)  # คลิกบนแถบ: ขอบที่ใกล้สุดย้ายมาตรงนั้นเลย
 
     def drag(self, e):
         if self.grab is None:
@@ -1136,6 +1160,146 @@ class MixWave(tk.Canvas):
         self.set_selection(max(lo, 0.0), min(hi, 1.0))
         if self.on_select:
             self.on_select(*self.sel)
+
+
+class VideoView(tk.Canvas):
+    """ภาพจากคลิปในหน้าต่างผล: ffmpeg ถอดเป็นภาพเล็กส่งมาทางท่อ แสดงตามเวลาของเสียงที่เล่นอยู่
+    หยุดเล่น/คลิกเลือกเวลา = ภาพเดียวตรงเวลานั้น"""
+
+    FPS = 25
+    AHEAD = 10  # ภาพที่ถอดรอไว้ล่วงหน้า (เต็มแล้ว ffmpeg รอ ไม่กินแรงเครื่อง)
+
+    def __init__(self, master, ffmpeg: str, src: str, w: int, h: int):
+        super().__init__(master, width=w, height=h, bg="#000000", bd=0, highlightthickness=0)
+        self.ffmpeg, self.src, self.W, self.H = ffmpeg, src, w, h
+        self.img = self.create_image(0, 0, anchor="nw")
+        self.chip = self.create_rectangle(0, 0, 0, 0, fill="#000000", outline="", state="hidden")
+        self.chip_txt = self.create_text(S(14), h - S(12), anchor="w", fill="#ffffff", font=TF(11, "bold"),
+                                         state="hidden")
+        self.photo = None
+        self.gen = 0
+        self.proc = None
+        self.q: queue.Queue = queue.Queue(maxsize=self.AHEAD)
+        self.frames: list = []
+        self.playing = False
+        self.still_at = None
+
+    def spawn(self, at: float, one: bool):
+        self.stop_stream()
+        gen = self.gen
+        W, H = self.W, self.H
+        vf = (f"fps={self.FPS},scale={W}:{H}:force_original_aspect_ratio=decrease,"
+              f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black")
+        cmd = [self.ffmpeg, "-v", "error", "-nostdin", "-ss", f"{max(at, 0):.3f}", "-i", self.src, "-an", "-sn",
+               "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24"] + (["-frames:v", "1"] if one else []) + ["-"]
+        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        try:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                         stdin=subprocess.DEVNULL, creationflags=no_win)
+        except OSError:
+            return
+        threading.Thread(target=self.read, args=(self.proc, gen, at), daemon=True).start()
+
+    def read(self, proc, gen: int, at: float):
+        size, i = self.W * self.H * 3, 0
+        try:
+            while gen == self.gen:
+                data = proc.stdout.read(size)
+                if len(data) < size:
+                    break
+                item = (gen, at + i / self.FPS, data)
+                i += 1
+                while gen == self.gen:
+                    try:
+                        self.q.put(item, timeout=0.2)
+                        break
+                    except queue.Full:
+                        continue
+        except (OSError, ValueError):
+            pass
+
+    def stop_stream(self):
+        self.gen += 1  # เธรดอ่านภาพของรอบเก่าเลิกเอง
+        if self.proc and self.proc.poll() is None:
+            try:
+                self.proc.kill()
+            except OSError:
+                pass
+        self.proc = None
+        self.frames = []
+        while True:
+            try:
+                self.q.get_nowait()
+            except queue.Empty:
+                break
+
+    def set_size(self, w: int, h: int):
+        """ระหว่างลาก: เปลี่ยนกรอบ หยุดถอดภาพขนาดเก่า (ปล่อยเมาส์แล้วค่อยเรียก refresh)"""
+        if (w, h) == (self.W, self.H):
+            return
+        self.stop_stream()
+        self.W, self.H = w, h
+        self.configure(width=w, height=h)
+        self.coords(self.chip_txt, S(14), h - S(12))
+        self.itemconfigure(self.chip, state="hidden")
+
+    def refresh(self, at: float, playing: bool):
+        if playing:
+            self.play(at)
+        else:
+            self.still_at = None
+            self.still(at)
+
+    def play(self, at: float):
+        self.playing, self.still_at = True, None
+        self.spawn(at, one=False)
+
+    def pause(self):
+        self.playing = False
+        self.stop_stream()
+
+    def still(self, at: float):
+        if self.still_at is not None and abs(self.still_at - at) < 0.02:
+            return
+        self.playing, self.still_at = False, at
+        self.spawn(at, one=True)
+
+    def update_to(self, pos: float):
+        """เรียกถี่ ๆ จากหน้าต่างผล: แสดงภาพที่ตรงกับเวลาที่เล่นอยู่"""
+        while len(self.frames) < self.AHEAD:
+            try:
+                gen, t, data = self.q.get_nowait()
+            except queue.Empty:
+                break
+            if gen == self.gen:
+                self.frames.append((t, data))
+        if not self.frames:
+            return
+        if self.playing:
+            show = None
+            while self.frames and self.frames[0][0] <= pos + 0.02:
+                show = self.frames.pop(0)
+            if show:
+                self.show(*show)
+        else:
+            self.show(*self.frames[-1])
+            self.frames = []
+
+    def show(self, t: float, data: bytes):
+        from PIL import Image, ImageTk
+
+        if len(data) != self.W * self.H * 3:  # ภาพขนาดเก่า (เพิ่งเปลี่ยนขนาด)
+            return
+        self.photo = ImageTk.PhotoImage(Image.frombytes("RGB", (self.W, self.H), data))
+        self.itemconfigure(self.img, image=self.photo)
+        self.itemconfigure(self.chip_txt, text=clock(t), state="normal")
+        x0, y0, x1, y1 = self.bbox(self.chip_txt)
+        self.coords(self.chip, x0 - S(6), y0 - S(2), x1 + S(6), y1 + S(2))
+        self.itemconfigure(self.chip, state="normal")
+        self.tag_raise(self.chip_txt)
+
+    def close(self):
+        self.stop_stream()
 
 
 class Player(ctk.CTkToplevel):
@@ -1152,7 +1316,8 @@ class Player(ctk.CTkToplevel):
     FORMATS = ("MP3", "WAV", "FLAC")
     SR = 44100
 
-    def __init__(self, app, base: str, files: dict, pcm: dict, peaks: dict, duration: float, temp_dir: str):
+    def __init__(self, app, base: str, files: dict, pcm: dict, peaks: dict, duration: float, temp_dir: str,
+                 video: str | None = None):
         super().__init__(fg_color=BG)
         os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
         import pygame
@@ -1174,7 +1339,12 @@ class Player(ctk.CTkToplevel):
         self.level = {k: 100 for k in self.KEYS}
         self.muted = {k: False for k in self.KEYS}
         self.solo = {k: False for k in self.KEYS}
-        self.fmt = app.sep_format if app.sep_format in self.FORMATS else "MP3"
+        # ต้นทางเป็นวิดีโอ: บันทึกเป็น MP4 (ภาพเดิม + เสียงที่แยก) ได้ด้วย
+        self.video_src = video
+        self.formats = (("MP4",) if video else ()) + self.FORMATS
+        self.fmt = app.sep_format if app.sep_format in self.formats else "MP3"
+        if video and app.sep_out == "video":
+            self.fmt = "MP4"
         self.mvol = app.volume
         self.unmuted = app.volume or 40
         self.playing, self.base_pos, self.t0 = False, 0.0, 0.0
@@ -1185,8 +1355,7 @@ class Player(ctk.CTkToplevel):
         self.title(T("ผลการแยกเสียง"))
         if ICON_FILE.exists():  # CTkToplevel ตั้งไอคอนของตัวเองหลังเปิด 200 ms จึงตั้งทับทีหลัง
             self.after(250, lambda: self.iconbitmap(str(ICON_FILE)))
-        self.geometry("880x800")
-        self.minsize(760, 790)
+        self.geometry("980x840" if video else "880x800")
         self.transient(app)
         self.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -1216,43 +1385,98 @@ class Player(ctk.CTkToplevel):
         self.msg = L(fi, T("ยังไม่ได้บันทึก"), 12, bg=CARD, anchor="w")
         self.msg.pack(side="left", fill="x", expand=True)
 
-        body = Box(self)
+        # เนื้อหาเลื่อนได้ (ลากขยายส่วนฟังเทียบจนเกินหน้าต่างก็ยังเลื่อนลงไปถึงส่วนบันทึก)
+        self.body_scroll = ScrollList(self, 100, page=True)
+        self.body_scroll.pack(fill="both", expand=True)
+        body = Box(self.body_scroll.inner)
         body.pack(fill="both", expand=True, padx=S(24), pady=(S(16), S(4)))
 
         # ===== การ์ด 1: ฟัง =====
         hd, c1 = self.card(body, T("ฟังเทียบ"))
+        self.c1 = c1
         self.sel = (0.0, self.total)  # ช่วงที่เลือก (วินาที)
         self.time_lbl = L(hd, "", 12, bg=CARD, anchor="e")
         self.time_lbl.pack(side="right")
-        self.play_btn = tk.Canvas(c1, width=S(56), height=S(56), bg=CARD, bd=0, highlightthickness=0, cursor="hand2")
-        self.play_btn.pack(side="left", padx=(0, S(16)))
+        self.video = None
+        if video:
+            vw = S(min(max(app.pv_w, 200), 1600))
+            self.video = VideoView(c1, app.ffmpeg or "ffmpeg", video, vw, round(vw * 9 / 16))
+            self.video.pack(side="left", anchor="n")
+            # ตัวคั่นซ้าย/ขวา: ลากเพื่อขยายภาพ (คลื่นเสียงแคบลง)
+            vs = tk.Frame(c1, bg=CARD, width=S(18), cursor="sb_h_double_arrow")
+            vs.pack(side="left", fill="y", padx=(S(2), S(8)))
+            grip = tk.Frame(vs, bg=LINE2, width=S(4), height=S(40), cursor="sb_h_double_arrow")
+            grip.place(relx=0.5, rely=0.5, anchor="center")
+            for w in (vs, grip):
+                w.bind("<Button-1>", self.vs_press)
+                w.bind("<B1-Motion>", self.vs_drag)
+                w.bind("<ButtonRelease-1>", self.vs_release)
+                w.bind("<Enter>", lambda _e, g=grip: g.configure(bg=ACCENT))
+                w.bind("<Leave>", lambda _e, g=grip: g.configure(bg=LINE2))
+        else:  # ไม่มีภาพ: ปุ่มเล่นอยู่ซ้าย ปุ่มเล่นจากต้นช่วงอยู่ใต้
+            left = Box(c1, bg=CARD)
+            left.pack(side="left", anchor="n", padx=(0, S(16)))
+        right = self.right = Box(c1, bg=CARD)
+        right.pack(side="left", fill="x", expand=True)
+        ctl = Box(right, bg=CARD)
+        ctl.pack(fill="x")
+        self.restart_btn = tk.Canvas(ctl if video else left, width=S(40), height=S(40), bg=CARD, bd=0, highlightthickness=0,
+                                     cursor="hand2")
+        self.play_btn = tk.Canvas(ctl if video else left, width=S(56), height=S(56), bg=CARD, bd=0,
+                                  highlightthickness=0, cursor="hand2")
+        if video:
+            self.restart_btn.pack(side="left", padx=(0, S(10)))
+            self.play_btn.pack(side="left", padx=(0, S(16)))
+        else:
+            self.play_btn.pack()
+            self.restart_btn.pack(pady=(S(10), 0))
+        self.restart_btn.bind("<Button-1>", lambda _e: self.restart())
+        self.restart_btn.bind("<Enter>", lambda _e: self.draw_restart(True))
+        self.restart_btn.bind("<Leave>", lambda _e: self.draw_restart(False))
+        self.draw_restart(False)
         self.play_btn.bind("<Button-1>", lambda _e: self.toggle())
         self.play_btn.bind("<Enter>", lambda _e: self.draw_play(True))
         self.play_btn.bind("<Leave>", lambda _e: self.draw_play(False))
         self.draw_play()
-        right = Box(c1, bg=CARD)
-        right.pack(side="left", fill="x", expand=True)
-        self.hear = L(right, "", 15, "bold", color=TEXT, bg=CARD, anchor="w")
-        self.hear.pack(fill="x")
+        self.hear = L(ctl, "", 15, "bold", color=TEXT, bg=CARD, anchor="w")
+        self.hear.pack(side="left", fill="x", expand=True)
         box = tk.Frame(right, bg=BG, bd=0, highlightthickness=1, highlightbackground=LINE2, highlightcolor=LINE2)
         box.pack(fill="x", pady=(S(6), 0))
         layers = [(k, peaks[k], self.color[k]) for k in reversed(self.KEYS)]  # ดนตรีอยู่ล่างสุด เสียงร้องบนสุด
         self.wave = MixWave(box, layers, self.jump, on_select=self.on_select,
-                            min_gap=min(0.5 / self.total, 0.5), height=84, bg=BG)
+                            min_gap=min(0.5 / self.total, 0.5), height=app.pv_wave or (100 if video else 84),
+                            bg=BG)
         self.wave.pack(fill="x", padx=S(8), pady=(S(8), S(2)))
         Rule(box, LINE).pack(fill="x", padx=S(8))
         self.ruler = tk.Canvas(box, height=S(18), bg=BG, bd=0, highlightthickness=0)
         self.ruler.pack(fill="x", padx=S(8), pady=(0, S(4)))
         self.ruler.bind("<Configure>", lambda _e: self.draw_ruler())
         srow = Box(right, bg=CARD)
+        srow.configure(height=S(26))  # สูงคงที่: ปุ่ม "เลือกทั้งหมด" โผล่มาแล้วหน้าต่างไม่ยืด
         srow.pack(fill="x", pady=(S(6), 0))
+        srow.pack_propagate(False)
         self.sel_lbl = L(srow, "", 12, color=TEXT, bg=CARD, anchor="w")
-        self.sel_lbl.pack(side="left")
-        self.sel_reset = ctk.CTkButton(srow, text=T("เลือกทั้งเพลง"), width=10, height=24, corner_radius=12,
+        self.sel_lbl.pack(side="left", fill="y")
+        self.sel_reset = ctk.CTkButton(srow, text=T("เลือกทั้งหมด"), width=10, height=24, corner_radius=12,
                                        font=F(11), fg_color=LINE, hover_color=LINE2, text_color=TEXT, bg_color=CARD,
                                        command=lambda: self.set_sel(0.0, self.total))
-        L(srow, T("ลากขอบซ้าย/ขวาของกรอบเพื่อเลือกช่วงที่จะเอา"), 11, bg=CARD, anchor="e").pack(side="right")
+        self.sel_hint = L(srow, T("ลากที่จับใต้คลื่นเสียงเพื่อเลือกช่วง"), 11, bg=CARD, anchor="e")
+        self.sel_hint.pack(side="right")
+        srow.bind("<Configure>", lambda _e: self.fit_hint())
+        self.srow = srow
         self.show_sel()
+        # ตัวคั่นบน/ล่าง ใต้ส่วนฟังเทียบ: ลากลง = คลื่นเสียงสูงขึ้น
+        hd.master.pack_configure(pady=0)
+        hs = tk.Frame(body, bg=BG, height=S(18), cursor="sb_v_double_arrow")
+        hs.pack(fill="x", pady=(0, S(2)))
+        hgrip = tk.Frame(hs, bg=LINE2, width=S(44), height=S(4), cursor="sb_v_double_arrow")
+        hgrip.place(relx=0.5, rely=0.5, anchor="center")
+        for w in (hs, hgrip):
+            w.bind("<Button-1>", self.hs_press)
+            w.bind("<B1-Motion>", self.hs_drag)
+            w.bind("<ButtonRelease-1>", lambda _e: self.app.save_cfg())
+            w.bind("<Enter>", lambda _e: hgrip.configure(bg=ACCENT))
+            w.bind("<Leave>", lambda _e: hgrip.configure(bg=LINE2))
 
         # ===== การ์ด 2: ปรับเสียง =====
         hd, c2 = self.card(body, T("ปรับเสียง"))
@@ -1317,8 +1541,9 @@ class Player(ctk.CTkToplevel):
         fseg = ctk.CTkFrame(hd, fg_color=BG, corner_radius=14, border_width=0, bg_color=CARD)
         fseg.pack(side="right")
         self.fmt_btns = {}
-        for f in self.FORMATS:
-            b = ctk.CTkButton(fseg, text=f, width=58, height=26, corner_radius=12, font=F(12, "bold"),
+        for f in self.formats:
+            b = ctk.CTkButton(fseg, text=T("MP4 วิดีโอ") if f == "MP4" else f, width=90 if f == "MP4" else 58,
+                              height=26, corner_radius=12, font=F(12, "bold"),
                               command=lambda f=f: self.set_format(f))
             b.pack(side="left", padx=2, pady=2)
             self.fmt_btns[f] = b
@@ -1345,10 +1570,21 @@ class Player(ctk.CTkToplevel):
         self.folder_lbl.pack(side="left", fill="x", expand=True)
 
         self.bind("<space>", lambda _e: self.toggle())
+        self.fit_wave()
+        self.update_idletasks()
+        need = (self.winfo_reqheight() - self.body_scroll.winfo_reqheight()
+                + self.body_scroll.inner.winfo_reqheight()) / SCALE + 8
+        room = self.winfo_screenheight() / SCALE - 80
+        h = int(min(max(need, 600), room))
+        self.minsize(860 if video else 760, min(h, int(room)))
+        self.geometry(f"{980 if video else 880}x{h}")
         self.set_master(self.mvol)
         self.refresh()
         self.after(120, self.tick)
         self.after(100, self.focus_force)
+        if self.video:
+            self.after(300, lambda: self.video.still(0.0))
+            self.after(40, self.vloop)
 
     # ----- ช่วงที่เลือก -----
     def full_sel(self) -> bool:
@@ -1364,6 +1600,19 @@ class Player(ctk.CTkToplevel):
                                           c=clock_ms(hi - lo)))
             if not self.sel_reset.winfo_manager():
                 self.sel_reset.pack(side="left", padx=(S(10), 0))
+        self.fit_hint()
+
+    def fit_hint(self):
+        """ที่แคบ (ขยายภาพไว้กว้าง): ซ่อนคำแนะนำ ไม่ให้ทับช่วงที่เลือก"""
+        if not hasattr(self, "srow"):
+            return
+        need = self.sel_lbl.winfo_reqwidth() + self.sel_hint.winfo_reqwidth() + S(20)
+        if self.sel_reset.winfo_manager():
+            need += self.sel_reset.winfo_reqwidth() + S(10)
+        if self.srow.winfo_width() < need:
+            self.sel_hint.pack_forget()
+        elif not self.sel_hint.winfo_manager():
+            self.sel_hint.pack(side="right")
 
     def on_select(self, lo: float, hi: float):
         """ลากขอบกรอบ: ตำแหน่งเล่นที่หลุดนอกกรอบกลับมาเริ่มที่ขอบซ้าย"""
@@ -1389,17 +1638,20 @@ class Player(ctk.CTkToplevel):
         if w < 10:
             return
         step = next((t for t in (1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if self.total / t <= 10), 1200)
-        t = 0
+        end = c.create_text(w - 1, S(4), text=clock(self.total), anchor="ne", fill=MUTED, font=TF(10))
+        stop = c.bbox(end)[0] - S(6)  # ตัวเลขอื่นต้องไม่ชนเวลาจบ
+        last, t = -1e9, 0
         while t <= self.total + 1e-6:
             x = t / self.total * (w - 1)
             c.create_line(x, 0, x, S(4), fill=LINE2)
-            anchor = "nw" if t == 0 else "n"
-            if self.total - t < step * 0.6 and t:  # ขีดสุดท้ายชิดขวาจะล้น: ข้ามไป ใช้เวลาจบแทน
-                break
-            c.create_text(x, S(4), text=clock(t), anchor=anchor, fill=MUTED, font=TF(10))
+            tx = c.create_text(x, S(4), text=clock(t), anchor="nw" if t == 0 else "n", fill=MUTED, font=TF(10))
+            x0, _y0, x1, _y1 = c.bbox(tx)
+            if x0 < last + S(6) or x1 > stop:  # ที่แคบ: ข้ามตัวเลขที่จะทับกัน
+                c.delete(tx)
+            else:
+                last = x1
             t += step
         c.create_line(w - 1, 0, w - 1, S(4), fill=LINE2)
-        c.create_text(w - 1, S(4), text=clock(self.total), anchor="ne", fill=MUTED, font=TF(10))
 
     def card(self, parent, title: str):
         """กรอบมุมมน: หัวข้อเล็ก + เส้นคั่น + เนื้อหา  คืน (แถวหัวข้อ, ที่ใส่เนื้อหา)"""
@@ -1440,7 +1692,7 @@ class Player(ctk.CTkToplevel):
         if all(v >= 97 for v in g.values()):
             return T("ต้นฉบับ")
         if g["vocals"] < 3 and g["backing"] >= 97 and g["music"] >= 97:
-            return T("คาราโอเกะ (เหลือเสียงประสาน)")
+            return T("คาราโอเกะ")
         return self.levels_text()
 
     def pick_folder(self):
@@ -1533,6 +1785,64 @@ class Player(ctk.CTkToplevel):
                 c.create_arc((7 - r) * k, (10 - r) * k, (7 + r) * k, (10 + r) * k, start=-45, extent=90,
                              style="arc", outline=col, width=2 * k)
 
+    def draw_restart(self, hover: bool):
+        """ปุ่มเล่นจากต้นช่วง (ต้นกรอบที่เลือก)"""
+        c, z = self.restart_btn, S(40)
+        c.delete("all")
+        c.create_oval(1, 1, z - 1, z - 1, fill=CARD_SEL if hover else CARD, outline=LINE2, width=1)
+        m, k = z / 2, z / 40
+        c.create_rectangle(m - 8 * k, m - 7 * k, m - 5 * k, m + 7 * k, fill=ACCENT, outline="")
+        c.create_polygon(m + 8 * k, m - 7 * k, m + 8 * k, m + 7 * k, m - 4 * k, m, fill=ACCENT, outline="")
+
+    # ----- ตัวคั่นปรับขนาด -----
+    def fit_wave(self):
+        """คลื่นเสียงสูงตามที่ลากไว้ และอย่างน้อยเต็มความสูงของภาพ (ไม่มีช่องว่างใต้คลื่นเสียง)"""
+        h = S(self.app.pv_wave or (100 if self.video else 84))
+        if self.video:
+            self.update_idletasks()
+            other = self.right.winfo_reqheight() - (self.wave.wh + self.wave.rail)
+            h = max(h, self.video.H - other)
+        self.wave.set_height(max(h, S(40)))
+
+    def vs_press(self, e):
+        self.vs_start = (e.x_root, self.video.W)
+
+    def vs_drag(self, e):
+        x0, w0 = self.vs_start
+        most = max(self.c1.winfo_width() - S(26) - S(400), S(200))  # ฝั่งคลื่นเสียงเหลืออย่างน้อย 400
+        w = int(min(max(w0 + e.x_root - x0, S(200)), most))
+        self.video.set_size(w, round(w * 9 / 16))
+        self.fit_wave()
+
+    def vs_release(self, _e):
+        self.video.refresh(self.position(), self.playing)
+        self.app.pv_w = round(self.video.W / SCALE)
+        self.app.save_cfg()
+
+    def hs_press(self, e):
+        self.hs_start = (e.y_root, self.wave.wh)
+
+    def hs_drag(self, e):
+        y0, h0 = self.hs_start
+        h = int(min(max(h0 + e.y_root - y0, S(50)), S(700)))
+        self.app.pv_wave = round(h / SCALE)
+        self.fit_wave()
+
+    def restart(self):
+        try:
+            self.start(self.sel[0])
+        except Exception as e:
+            self.time_lbl.configure(text=T("เล่นไม่ได้: {e}", e=e), fg=BAD)
+        self.draw_play()
+        self.tick(once=True)
+
+    def vloop(self):
+        """ภาพวิดีโอเดินตามเสียง (ถี่กว่า tick ปกติ)"""
+        if not self.winfo_exists() or not self.video:
+            return
+        self.video.update_to(self.position())
+        self.after(30, self.vloop)
+
     def draw_play(self, hover: bool | None = None):
         c, z = self.play_btn, S(56)
         if hover is not None:
@@ -1568,12 +1878,16 @@ class Player(ctk.CTkToplevel):
             self.chans[k].play(sounds[k])
         self.apply_volumes()
         self.base_pos, self.t0, self.playing = at, time.monotonic(), True
+        if self.video:
+            self.video.play(at)
 
     def stop(self):
         self.base_pos = self.position()
         for ch in self.chans.values():
             ch.stop()
         self.playing = False
+        if self.video:
+            self.video.pause()
 
     def toggle(self):
         try:
@@ -1608,6 +1922,8 @@ class Player(ctk.CTkToplevel):
             self.draw_play()
         self.wave.paint(min(pos / self.total, 1.0))
         self.time_lbl.configure(text=f"{clock(pos)} / {clock(self.total)}", fg=MUTED)
+        if self.video and not self.playing:
+            self.video.still(pos)
         if self.saving and not self.saving.is_alive():
             self.saving = None
             self.save_done()
@@ -1636,7 +1952,8 @@ class Player(ctk.CTkToplevel):
         folder = Path(self.folder)
         ext = self.fmt.lower()
         codec = {"mp3": ["-c:a", "libmp3lame", "-b:a", "320k"], "wav": ["-c:a", "pcm_s16le"],
-                 "flac": ["-c:a", "flac"]}[ext]
+                 "flac": ["-c:a", "flac"], "mp4": ["-c:a", "aac", "-b:a", "256k"]}[ext]
+        mp4 = ext == "mp4"
         base = self.base + (f" ({cut_label(cut)})" if cut else "")
         trim = f"atrim=start={cut[0]:.3f}:end={cut[1]:.3f},asetpts=PTS-STARTPTS," if cut else ""
         no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -1654,22 +1971,43 @@ class Player(ctk.CTkToplevel):
             if r.returncode:
                 raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[-150:])
 
+        # วิดีโอ: ภาพเป็นอินพุตแรก (ตัดช่วง = ต้องเข้ารหัสภาพใหม่ให้ตรงวินาที ไม่ตัด = ใช้ภาพเดิมไม่แปลง)
+        v_in = (["-ss", f"{cut[0]:.3f}", "-to", f"{cut[1]:.3f}"] if cut else []) + ["-i", self.video_src or ""]
+        x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+
+        def video_out(args, amap, out):
+            tail = ["-map", "0:v:0", "-map", amap] + codec + ["-shortest", "-movflags", "+faststart", out]
+            try:
+                ffmpeg(v_in + args + (x264 if cut else ["-c:v", "copy"]) + tail)
+            except RuntimeError:
+                if cut:
+                    raise
+                ffmpeg(v_in + args + x264 + tail)  # ภาพเดิมใส่ MP4 ไม่ได้: แปลงเป็น H.264
+
         try:
             folder.mkdir(parents=True, exist_ok=True)
             for k in picks:
                 if k == "mix":  # ผสมทุกส่วนตามระดับที่ตั้งไว้
                     keys = [x for x in self.KEYS if gains[x] > 0]
                     args, chain = [], ""
+                    first = 1 if mp4 else 0  # MP4: อินพุต 0 คือภาพ
                     for i, x in enumerate(keys):
                         args += ["-i", self.files[x]]
-                        chain += f"[{i}:a]{trim}volume={gains[x]:.3f}[s{i}];"
+                        chain += f"[{i + first}:a]{trim}volume={gains[x]:.3f}[s{i}];"
                     chain += "".join(f"[s{i}]" for i in range(len(keys)))
                     chain += f"amix=inputs={len(keys)}:normalize=0[o]"
-                    ffmpeg(args + ["-filter_complex", chain, "-map", "[o]"] + codec
-                           + [str(dest(T(" (มิกซ์ {parts})", parts=mix_name)))])
+                    out = str(dest(T(" (มิกซ์ {parts})", parts=mix_name)))
+                    if mp4:
+                        video_out(args + ["-filter_complex", chain], "[o]", out)
+                    else:
+                        ffmpeg(args + ["-filter_complex", chain, "-map", "[o]"] + codec + [out])
                 else:  # ผลแยกเป็น WAV: แปลงเป็นชนิดที่เลือก (ตัดเฉพาะช่วงในกรอบถ้ามี)
                     af = ["-af", trim.rstrip(",")] if cut else []
-                    ffmpeg(["-i", self.files[k]] + af + codec + [str(dest(" (" + T(self.NAMES[k]) + ")"))])
+                    out = str(dest(" (" + T(self.NAMES[k]) + ")"))
+                    if mp4:
+                        video_out(["-i", self.files[k]] + af, "1:a", out)
+                    else:
+                        ffmpeg(["-i", self.files[k]] + af + codec + [out])
             self.result = (True, picks)
         except Exception as e:
             self.result = (False, str(e))
@@ -1700,6 +2038,8 @@ class Player(ctk.CTkToplevel):
                 ch.stop()
         except Exception:
             pass
+        if self.video:
+            self.video.close()
         self.pcm = {}
         shutil.rmtree(self.temp_dir, ignore_errors=True)
         if not self.saved:
@@ -1745,6 +2085,11 @@ class App(ctk.CTk, *DND_BASES):
         self.has_gpu = bool(shutil.which("nvidia-smi"))  # การ์ดจอ NVIDIA
         self.pack_ok = full_ready()  # มีชุด AI เพิ่มแล้วหรือยัง
         self.device = cfg.get("device", "gpu") if self.has_gpu else "cpu"  # แยกเสียงด้วย gpu / cpu
+        self.pv_w = cfg.get("pv_w", 384) if isinstance(cfg.get("pv_w"), int) else 384  # กว้างภาพในหน้าต่างผล
+        self.pv_wave = cfg.get("pv_wave") if isinstance(cfg.get("pv_wave"), int) else None  # สูงคลื่นเสียง
+        self.sep_out = cfg.get("sep_out", "audio") if cfg.get("sep_out") in ("audio", "video") else "audio"
+        self.vid_opts: list = []  # ความละเอียดที่คลิปมี (ไว้แยกเสียงเป็นวิดีโอ)
+        self.vid_h = None
         self.pl_naming = cfg.get("pl_naming", "index") if cfg.get("pl_naming") in ("index", "plain") else "index"
         self.choose = None  # ลิงก์ที่มีทั้งคลิปและเพลย์ลิสต์: รอให้เลือก (ลิงก์, ลิงก์เพลย์ลิสต์, ข้อมูลเพลย์ลิสต์, ลิงก์คลิป)
         self.pl_entries: list = []
@@ -1765,13 +2110,17 @@ class App(ctk.CTk, *DND_BASES):
         self.last_info = None
         self.thumb_img = None
         self.palette = None
+        self.shell_size = None  # ขนาดที่จัดหน้าตาไว้ล่าสุด
+        self.size_job = None
 
         self.title("Melodrop")
         if ICON_FILE.exists():
             self.iconbitmap(str(ICON_FILE))
         self.geometry("860x880")
         self.minsize(640, 440)
+        self.no_full_repaint()
         self.build_ui()
+        self.bind("<Configure>", self.on_root_size, add="+")
         if not self.ffmpeg:
             self.set_status(T("⚠ ไม่พบ ffmpeg: แปลง MP3 และรวมไฟล์ความชัดสูงจะทำไม่ได้ ให้รัน setup.bat"), BAD)
         self.setup_drop()
@@ -1785,8 +2134,15 @@ class App(ctk.CTk, *DND_BASES):
         self.pages, self.chosen, self.rows = {}, {}, []
         self.naming_btns = []
 
+        # ทุกอย่างอยู่ในกรอบนี้ ขนาดกรอบตามหน้าต่าง แต่ระหว่างลากย่อ/ขยายยังไม่เปลี่ยน (ดู on_root_size)
+        shell = self.shell = Box(self)
+        if self.shell_size:
+            shell.place(x=0, y=0, width=self.shell_size[0], height=self.shell_size[1])
+        else:
+            shell.place(x=0, y=0, relwidth=1, relheight=1)
+
         # แถบสถานะล่างสุด (pack ก่อน ไม่ให้โดนเบียดตกขอบ)
-        sbar = Box(self, bg=RAIL)
+        sbar = Box(shell, bg=RAIL)
         sbar.pack(side="bottom", fill="x")
         Rule(sbar, LINE2).pack(fill="x")
         self.sys_lbl = L(sbar, self.system_text(), 11, bg=RAIL)
@@ -1794,7 +2150,7 @@ class App(ctk.CTk, *DND_BASES):
         self.status = L(sbar, T("พร้อม"), 12, bg=RAIL, anchor="w")
         self.status.pack(side="left", fill="x", expand=True, padx=S(14), pady=S(5))
 
-        body = Box(self)
+        body = Box(shell)
         body.pack(fill="both", expand=True)
 
         # แถบเมนูข้าง
@@ -1981,6 +2337,33 @@ class App(ctk.CTk, *DND_BASES):
         L(self.trim_body, T("พิมพ์เวลาแบบ 01:30.250 (นาที:วินาที.มิลลิวินาที) แล้วกด Enter  ·  ลูกศรขึ้น/ลง ขยับ 0.1 วิ "
           "(Shift = 1 วิ, Ctrl = 0.01 วิ)"), 11,
           anchor="w").pack(fill="x")
+
+        # แยกเสียงจากลิงก์: ได้เป็นเสียง หรือวิดีโอ (ภาพจากคลิป + เสียงที่แยก) เลือกความละเอียดได้เท่าที่คลิปมี
+        self.sec_vid, vb = self.section(content)
+        vrow = Box(vb)
+        vrow.pack(fill="x")
+        L(vrow, T("ประเภทไฟล์"), 12).pack(side="left", anchor="n", pady=(S(11), 0), padx=(0, S(10)))
+        oseg = ctk.CTkFrame(vrow, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0, border_color=LINE)
+        oseg.pack(side="left", anchor="n")
+        self.out_btns = {}
+        for i, (key, label) in enumerate((("audio", "เสียง"), ("video", "วิดีโอ MP4"))):
+            b = ctk.CTkButton(oseg, text=T(label), width=70 if key == "audio" else 104, height=30,
+                              corner_radius=max(R - 3, 4), font=F(13, "bold"), command=lambda k=key: self.set_sep_out(k))
+            b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == 1 else 2), pady=4)
+            self.out_btns[key] = b
+        self.res_box = Box(vrow)
+        self.res_col = Box(self.res_box)
+        self.res_col.pack(side="right")
+        L(self.res_box, T("ความละเอียด"), 12).pack(side="right", anchor="n", pady=(S(11), 0), padx=(0, S(10)))
+        self.res_holder = Box(self.res_col)
+        self.res_holder.pack()
+        strip = Box(self.res_col)
+        strip.configure(height=S(18), width=S(120))
+        strip.pack(pady=(S(2), 0))
+        strip.pack_propagate(False)
+        self.res_size = L(strip, "", 11)
+        strip.bind("<Configure>", lambda _e: self.place_size())  # ปุ่มวางเสร็จ/ขนาดเปลี่ยน: จัดตำแหน่งใหม่
+        self.res_btns: dict = {}
 
         # คลิปในเพลย์ลิสต์: ติ๊กเลือก (ค่าเริ่มต้นเลือกทั้งหมด)
         self.sec_items, ib = self.section(content)
@@ -2264,7 +2647,7 @@ class App(ctk.CTk, *DND_BASES):
         has = bool(self.info_url)
         sep = self.mode == "separate"
         for sec in (self.sec_empty, self.sec_choose, self.sec_local, self.sec_clip, self.sec_items, self.sec_trim,
-                    self.sec_format, self.sec_extra):
+                    self.sec_vid, self.sec_format, self.sec_extra):
             sec.pack_forget()
         if sep:
             self.sec_local.pack(fill="x")
@@ -2277,6 +2660,8 @@ class App(ctk.CTk, *DND_BASES):
                 self.sec_items.pack(fill="x")
             if self.trim_ok:
                 self.sec_trim.pack(fill="x")
+            if sep and self.url_sep_ok() and self.vid_opts:
+                self.sec_vid.pack(fill="x")
         # หน้าแยกเสียง: รายการโมเดลมีแถวเดียว ไม่ต้องสูง แล้วต่อด้วย "ทำเพิ่มหลังแยก"
         self.list_box.canvas.configure(height=S(122) if sep else S(260))
         if sep:
@@ -2482,6 +2867,51 @@ class App(ctk.CTk, *DND_BASES):
         LANG = key
         self.rebuild(keep_status=False)
 
+    def no_full_repaint(self):
+        """Windows สั่งวาดทุกปุ่ม/ข้อความในหน้าต่างใหม่หมดทุกครั้งที่ขนาดเปลี่ยนแม้แต่พิกเซลเดียว
+        (CS_HREDRAW | CS_VREDRAW ของหน้าต่าง Tk) ตอนลากย่อ/ขยายเลยกระตุก: ปิดไว้ ให้วาดเฉพาะส่วนที่เปลี่ยน"""
+        if sys.platform != "win32":
+            return
+        try:
+            u = ctypes.windll.user32
+            get = u.GetClassLongPtrW
+            get.restype = ctypes.c_ssize_t
+            get.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            put = u.SetClassLongPtrW
+            put.restype = ctypes.c_ssize_t
+            put.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+            self.update_idletasks()
+            inner = self.winfo_id()
+            for hwnd in (u.GetParent(inner), inner):  # TkTopLevel กับ TkChild (ใช้ร่วมทุกหน้าต่างในโปรแกรม)
+                if hwnd:
+                    put(hwnd, -26, get(hwnd, -26) & ~0x3)  # GCL_STYLE
+        except Exception:
+            pass
+
+    def on_root_size(self, e):
+        """ลากย่อ/ขยายหน้าต่าง: จัดหน้าตาใหม่ครั้งเดียวตอนหยุดลาก
+        (จัดใหม่ทุกพิกเซลที่ลาก ปุ่มและข้อความทุกตัวต้องวาดใหม่ทุกครั้ง หน้าต่างเลยกระตุก)"""
+        if e.widget is not self:
+            return
+        w, h = self.winfo_width(), self.winfo_height()
+        if w <= 1 or h <= 1 or (w, h) == self.shell_size:
+            return
+        if self.size_job:
+            self.after_cancel(self.size_job)
+            self.size_job = None
+        old = self.shell_size
+        # ครั้งแรก หรือขนาดกระโดดทีเดียว (ขยายเต็มจอ / คืนขนาด): จัดทันที
+        if old is None or abs(w - old[0]) > S(150) or abs(h - old[1]) > S(150):
+            self.apply_size()
+        else:
+            self.size_job = self.after(100, self.apply_size)
+
+    def apply_size(self):
+        self.size_job = None
+        self.shell_size = (self.winfo_width(), self.winfo_height())
+        if self.shell.winfo_exists():
+            self.shell.place_configure(relwidth=0, relheight=0, width=self.shell_size[0], height=self.shell_size[1])
+
     def rebuild(self, keep_status: bool = True):
         """สร้างหน้าตาใหม่ทั้งหมด แล้วใส่ข้อมูลเดิม (ลิงก์ คลิป หน้าที่เปิดอยู่) กลับ"""
         row = self.chosen.get(self.TABS[2])
@@ -2527,6 +2957,7 @@ class App(ctk.CTk, *DND_BASES):
             data = {"folder": self.folder, "tab": self.dl_tab, "color": self.theme, "volume": self.volume,
                     "sep_folder": self.sep_folder, "device": self.device, "lang": LANG, "pl_naming": self.pl_naming,
                     "extras": self.extras, "sep_format": self.sep_format, "sep_level": self.sep_level,
+                    "sep_out": self.sep_out, "pv_w": self.pv_w, "pv_wave": self.pv_wave,
                     "mode": self.mode, "model": row.opt["model"] if row else ""}
             CONFIG.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         except Exception:
@@ -2598,6 +3029,7 @@ class App(ctk.CTk, *DND_BASES):
         frac = (hi - lo) / self.dur if self.trim_on.get() and self.dur else 1.0
         for r in self.rows:
             r.set_fraction(frac)
+        self.paint_vid()
 
     def toggle_trim(self):
         if self.trim_on.get():
@@ -2796,6 +3228,92 @@ class App(ctk.CTk, *DND_BASES):
         self.paint_naming()
         return seg
 
+    # ---------- แยกเสียงเป็นวิดีโอ: ประเภทไฟล์ / ความละเอียด ----------
+    def build_vid(self, video: list):
+        """ความละเอียดที่คลิปมีจริง (ไม่มีตัวที่ใหญ่เกินคลิป) เริ่มที่ตัวชัดสุดไม่เกิน 1080p"""
+        opts = []
+        for o in video:
+            m = re.match(r"(\d+)p", o.get("main", ""))
+            if m:
+                opts.append(dict(o, h=int(m[1])))
+        opts.sort(key=lambda o: o["h"])
+        if any(o["h"] >= 360 for o in opts):  # 144p/240p ไม่ต้องมีถ้ามีที่ชัดกว่า
+            opts = [o for o in opts if o["h"] >= 360]
+        self.vid_opts = opts[-6:]
+        fit = [o for o in self.vid_opts if o["h"] <= 1080]
+        self.vid_h = (fit[-1] if fit else self.vid_opts[0])["h"] if self.vid_opts else None
+        if not hasattr(self, "res_holder"):
+            return
+        for w in self.res_holder.winfo_children():
+            w.destroy()
+        self.res_btns = {}
+        if not self.vid_opts:
+            return
+        R = RADIUS
+        seg = ctk.CTkFrame(self.res_holder, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0,
+                           border_color=LINE)
+        seg.pack()
+        n = len(self.vid_opts)
+        for i, o in enumerate(self.vid_opts):
+            b = ctk.CTkButton(seg, text=f"{o['h']}p", width=64, height=30, corner_radius=max(R - 3, 4),
+                              font=F(13, "bold"), command=lambda h=o["h"]: self.set_vid_h(h))
+            b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == n - 1 else 2), pady=4)
+            self.res_btns[o["h"]] = b
+        self.paint_vid()
+
+    def vid_choice(self) -> dict | None:
+        if self.sep_out != "video":
+            return None
+        return next((o for o in self.vid_opts if o["h"] == self.vid_h), None)
+
+    def set_sep_out(self, key: str):
+        self.sep_out = key
+        self.paint_vid()
+        self.save_cfg()
+
+    def set_vid_h(self, h: int):
+        self.vid_h = h
+        self.paint_vid()
+
+    def paint_vid(self):
+        if not hasattr(self, "out_btns"):
+            return
+        for key, b in self.out_btns.items():
+            on = key == self.sep_out
+            b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED)
+        for h, b in self.res_btns.items():
+            on = h == self.vid_h
+            b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED)
+        if self.sep_out == "video" and self.vid_opts:
+            self.res_box.pack(side="right", anchor="n")
+        else:
+            self.res_box.pack_forget()
+        o = next((o for o in self.vid_opts if o["h"] == self.vid_h), None)
+        frac = 1.0
+        if getattr(self, "trim_on", None) is not None and self.trim_on.get() and self.dur:
+            frac = (self.trim[1] - self.trim[0]) / self.dur
+        size = (o or {}).get("bytes") or 0
+        self.res_size.configure(text=T("ประมาณ {s}", s=human_size(size * frac)) if size else "")
+        self.after(30, self.place_size)
+        self.after(250, self.place_size)  # เผื่อปุ่มยังวางไม่เสร็จในรอบแรก
+
+    def place_size(self):
+        """ขนาดไฟล์อยู่ใต้ปุ่มความละเอียดที่เลือก"""
+        b = self.res_btns.get(self.vid_h)
+        if not b or not b.winfo_exists() or not self.res_size.winfo_exists():
+            return
+        strip = self.res_size.master
+        want = max(self.res_holder.winfo_reqwidth(), self.res_size.winfo_reqwidth() + S(4))
+        if abs(strip.winfo_reqwidth() - want) > 1:
+            strip.configure(width=want)  # Configure จะเรียกตัวนี้อีกรอบหลังขนาดเปลี่ยน
+            return
+        x = b.winfo_rootx() - strip.winfo_rootx() + b.winfo_width() / 2
+        half = self.res_size.winfo_reqwidth() / 2
+        x = min(max(x, half), max(strip.winfo_width() - half, half))
+        self.res_size.place(x=x, y=0, anchor="n")
+
     def set_naming(self, key: str):
         self.pl_naming = key
         self.paint_naming()
@@ -2867,6 +3385,7 @@ class App(ctk.CTk, *DND_BASES):
         self.info_url = url
         self.last_info = (url, info)
         self.is_playlist = info.get("_type") == "playlist"
+        self.build_vid([])
         if self.is_playlist:
             self.pl_entries = [e for e in info.get("entries") or [] if e]
             count = len(self.pl_entries)
@@ -2876,6 +3395,7 @@ class App(ctk.CTk, *DND_BASES):
             meta = T("เพลย์ลิสต์ · {count} คลิป", count=count) + (f" · {info.get('uploader')}" if info.get("uploader") else "")
         else:
             video, audio = options_for_video(info)
+            self.build_vid(video)
             parts = [info.get("uploader") or info.get("channel"), human_time(info.get("duration"))]
             if info.get("view_count"):
                 parts.append(T("{n} ครั้ง", n=f"{info['view_count']:,}"))
@@ -3021,7 +3541,11 @@ class App(ctk.CTk, *DND_BASES):
             self.set_status(T("กำลังโหลดและตัดช่วง {a} – {b}…  (วิดีโอต้องแปลงจุดตัด อาจใช้เวลาสักพัก)", a=clock_ms(cut[0]), b=clock_ms(cut[1])))
         else:
             self.set_status(T("เริ่มดาวน์โหลด…"))
-        threading.Thread(target=self.download_worker, args=(self.info_url, dict(self.selected.opt), folder, cut),
+        opt = dict(self.selected.opt)
+        vid = self.vid_choice() if opt["kind"] == "sep" else None
+        if vid:
+            opt["video_format"] = vid["format"]
+        threading.Thread(target=self.download_worker, args=(self.info_url, opt, folder, cut),
                          daemon=True).start()
 
     def download_worker(self, url: str, opt: dict, folder: Path, cut: tuple[float, float] | None = None):
@@ -3073,7 +3597,9 @@ class App(ctk.CTk, *DND_BASES):
         elif opt["kind"] == "sep":  # โหลดเสียงไว้ในโฟลเดอร์ชั่วคราว แล้วค่อยแยก
             tmp = tempfile.mkdtemp(prefix="ytsep_")
             o["outtmpl"] = os.path.join(tmp, "source.%(ext)s")
-            o["format"] = "bestaudio/best"
+            o["format"] = opt.get("video_format") or "bestaudio/best"
+            if opt.get("video_format"):
+                o["merge_output_format"] = "mp4"
         elif opt["kind"] == "mp3":
             o["format"] = "bestaudio/best"
             o["postprocessors"] = [
@@ -3085,7 +3611,7 @@ class App(ctk.CTk, *DND_BASES):
         if cut:
             o["download_ranges"] = yt_dlp.utils.download_range_func(None, [cut])
             # วิดีโอ: เข้ารหัสใหม่ตรงจุดตัด ไม่อย่างนั้นภาพจะเริ่มคลาดไปหลายวินาที
-            o["force_keyframes_at_cuts"] = opt["kind"] == "video"
+            o["force_keyframes_at_cuts"] = opt["kind"] == "video" or bool(opt.get("video_format"))
         try:
             with yt_dlp.YoutubeDL(o) as ydl:
                 code = ydl.download([url])
@@ -3446,6 +3972,8 @@ class App(ctk.CTk, *DND_BASES):
             if r.returncode or not os.path.exists(wav):
                 last = err.strip().splitlines()[-1][:150] if err.strip() else ""
                 raise RuntimeError(T("เปิดไฟล์เสียงไม่ได้ ") + last)
+            # มีภาพจริง (ไม่นับรูปปกที่ฝังในไฟล์เพลง)
+            video = src if re.search(r"Stream #[^\n]*: Video: (?![^\n]*attached pic)", err) else None
             m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
             dur = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0.0
             if self.cancel.is_set():
@@ -3532,7 +4060,7 @@ class App(ctk.CTk, *DND_BASES):
             pcm = {k: load_pcm(self.ffmpeg or "ffmpeg", f) for k, f in files.items()}
             peaks = {k: pcm_peaks(a) for k, a in pcm.items()}
             dur = max(len(a) for a in pcm.values()) / Player.SR or dur
-            emit(("separated", (base, files, pcm, peaks, dur, tmp)))
+            emit(("separated", (base, files, pcm, peaks, dur, tmp, video)))
             emit(("finish", (T("✔ แยกเสียงเสร็จแล้ว"), GOOD)))
         except yt_dlp.utils.DownloadCancelled:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -3617,9 +4145,9 @@ class App(ctk.CTk, *DND_BASES):
                         r["btn"].configure(state="normal", fg_color=ACCENT)
                         r["btn"].pack()
                 elif kind == "separated":
-                    base, files, pcm, peaks, dur, tmp = val
+                    base, files, pcm, peaks, dur, tmp, video = val
                     try:
-                        Player(self, base, files, pcm, peaks, dur, tmp)
+                        Player(self, base, files, pcm, peaks, dur, tmp, video)
                     except Exception as e:
                         shutil.rmtree(tmp, ignore_errors=True)
                         self.set_status(T("เปิดหน้าต่างฟังไม่ได้: {e}", e=e), BAD)
