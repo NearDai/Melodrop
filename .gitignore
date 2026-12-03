@@ -15,3 +15,6 @@ build/deps.json
 *.exe
 *.zip
 *.7z
+npu/
+npu.tmp/
+.update_backup/

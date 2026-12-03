@@ -1,6 +1,7 @@
 """แยกเสียงร้อง/ดนตรีด้วย audio-separator (เรียกจาก downloader.pyw เป็นโปรเซสแยก หยุดกลางคันได้)
 
-python separate.py <ไฟล์เสียง wav> <โฟลเดอร์ปลายทาง> <ชื่อไฟล์ต้น> <ชื่อโมเดล> <โฟลเดอร์เก็บโมเดล> [gpu|cpu] [ทำเพิ่ม]
+python separate.py <ไฟล์เสียง wav> <โฟลเดอร์ปลายทาง> <ชื่อไฟล์ต้น> <ชื่อโมเดล> <โฟลเดอร์เก็บโมเดล> [gpu|npu|cpu] [ทำเพิ่ม]
+  npu = โหมดเร็ว (.onnx) รันบน NPU ผ่าน OpenVINO (ส่วนเสริม ในโฟลเดอร์ MELODROP_NPU_DIR) โมเดลอื่นใช้การ์ดจอ/CPU ตามปกติ
   ทำเพิ่ม (คั่นด้วย ,):  ensemble  = แยกซ้ำด้วย BS-RoFormer แล้วเฉลี่ยผล (ดนตรีเนียนขึ้น)
                          dereverb  = ลบเสียงก้องในเสียงร้อง
                          denoise   = ลบเสียงซ่าในเสียงร้อง
@@ -137,6 +138,7 @@ def main():
     src, out_dir, base, model, model_dir = sys.argv[1:6]
     device = sys.argv[6] if len(sys.argv) > 6 else "gpu"
     extras = [x for x in (sys.argv[7] if len(sys.argv) > 7 else "").split(",") if x]
+    npu_dir = os.environ.get("MELODROP_NPU_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "npu")
     if device == "cpu":  # ซ่อนการ์ดจอก่อนโหลด torch: audio-separator จะเลือกใช้ CPU เอง
         os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
     try:
@@ -189,7 +191,15 @@ def main():
             say("STEP", f"{steps.index(step) + 1} {n} {step}")
             say("STAGE", "model")
             providers = ["DmlExecutionProvider", "CPUExecutionProvider"] if dml else ["CPUExecutionProvider"]
-            m = MDXOnnx(os.path.join(model_dir, mdl), mdl, providers=providers)
+            m = None
+            if device == "npu":
+                say("STAGE", "npu")  # ครั้งแรกแปลงโมเดลให้ NPU ราว 30 วินาที (เก็บไว้ใช้ครั้งต่อไป)
+                try:
+                    m = MDXOnnx(os.path.join(model_dir, mdl), mdl, ov_dir=npu_dir)
+                except Exception as e:  # NPU ใช้ไม่ได้: ไปใช้ CPU แทน (ยังแยกเสียงได้)
+                    print(f"NPU unavailable: {e}", file=sys.stderr)
+            if m is None:
+                m = MDXOnnx(os.path.join(model_dir, mdl), mdl, providers=providers)
             say("STAGE", "separate")
             mix, sr = sf.read(path, dtype="float32", always_2d=True)
             if mix.shape[1] == 1:
@@ -199,7 +209,7 @@ def main():
 
         def run(step: str, mdl: str, path: str, tag: str) -> dict:
             """แยก 1 รอบด้วย audio-separator คืน {ชื่อส่วน (ตัวเล็ก): ไฟล์}"""
-            if mdl.endswith(".onnx") and (dml or torch is None or not torch.cuda.is_available()):
+            if mdl.endswith(".onnx") and (dml or device == "npu" or torch is None or not torch.cuda.is_available()):
                 return run_onnx(step, mdl, path, tag)
             say("STEP", f"{steps.index(step) + 1} {n} {step}")
             sep = Separator(log_level=logging.WARNING, output_dir=out_dir, output_format="WAV",

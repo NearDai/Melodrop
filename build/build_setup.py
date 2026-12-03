@@ -1,7 +1,10 @@
 """สร้างตัวติดตั้ง Melodrop-Setup.exe (ตัวเล็ก: มีแค่โหมดเร็ว ไม่มี PyTorch)
 วิธีใช้: cd build แล้วรัน  python build_setup.py
 ต้องมีในเครื่องที่สร้าง: Inno Setup 6, node.js, อินเทอร์เน็ต (โหลด onnxruntime-directml)
-ผล: E:\\DAI\\Melodrop-Setup\\Melodrop-Setup.exe
+ผล (ใน E:\\DAI\\Melodrop-Setup แนบทั้ง 3 ไฟล์ใน GitHub Release tag vX.Y):
+  - Melodrop-Setup.exe  ตัวติดตั้งเต็ม (คนลงใหม่ / เครื่องที่ชุดเครื่องมือเก่ากว่า)
+  - Melodrop-update.zip เฉพาะโค้ดโปรแกรม (ราว 100 KB) ปุ่มอัปเดตใช้เมื่อชุดเครื่องมือเหมือนเดิม
+  - update.json         บอกรุ่น + รหัสชุดเครื่องมือ (Python/ไลบรารี/ffmpeg/โมเดล) ให้ปุ่มอัปเดตเลือกว่าต้องโหลดอะไร
   - PyTorch / audio-separator / โมเดลอื่น ผู้ใช้โหลดเพิ่มในโปรแกรมทีหลัง (ปุ่ม "โหลดชุด AI เพิ่ม" ใช้ ai_pack.json)
 """
 import importlib.metadata as md
@@ -105,6 +108,46 @@ for f in (SRC / "models").iterdir():  # โมเดลเร็ว + ไฟล�
     if f.suffix in (".onnx", ".json", ".yaml"):
         shutil.copy2(f, app / "models" / f.name)
 
+# ---------- 3.5) ส่วนประกอบ: โค้ด (อัปเดตได้ทีละนิด) / ชุดเครื่องมือ (ที่เหลือทั้งหมด) ----------
+import hashlib
+import json
+import zipfile
+
+APP_VERSION = re.search(r'^APP_VERSION = "([^"]+)"', (SRC / "downloader.pyw").read_text(encoding="utf-8"), re.M)[1]
+CODE = ["app/downloader.pyw", "app/separate.py", "app/mdx_onnx.py", "app/ai_pack.json", "app/app.ico",
+        "LICENSE", "THIRD_PARTY_NOTICES.md"]
+
+
+def runtime_id() -> str:
+    """รหัสของชุดเครื่องมือ: เปลี่ยนเมื่อ Python/ไลบรารี/ffmpeg/node/โมเดลที่แถมมาเปลี่ยน
+    (ไม่นับโค้ดโปรแกรม และไม่นับ yt-dlp ซึ่งอัปเดตแยกในโปรแกรมอยู่แล้ว)"""
+    h = hashlib.sha256()
+    h.update((HERE / "Launcher.cs").read_bytes())  # ตัวเปิดโปรแกรม: คอมไพล์ใหม่ทุกครั้งไฟล์ไม่เหมือนเดิม ใช้ซอร์สแทน
+    for p in sorted(OUT.rglob("*")):
+        rel = p.relative_to(OUT).as_posix()
+        if not p.is_file() or rel in CODE or rel in ("runtime.json", "Melodrop.exe") or "__pycache__" in rel:
+            continue
+        if ".dist-info/" in rel and p.name in ("RECORD", "INSTALLER", "direct_url.json"):
+            continue  # pip เขียนใหม่ทุกครั้งที่ติดตั้ง (ที่อยู่ชั่วคราว) แม้ไลบรารีเหมือนเดิม
+        parts = rel.split("/")
+        if "site-packages" in parts:
+            top = (parts[parts.index("site-packages") + 1:] or [""])[0].lower()
+            if re.match(r"yt_dlp(_ejs)?($|-)", top):
+                continue
+        h.update(rel.encode())
+        h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+RUNTIME = runtime_id()
+(OUT / "runtime.json").write_text(json.dumps({"runtime": RUNTIME, "version": APP_VERSION}), encoding="utf-8")
+zpath = DIST / "Melodrop-update.zip"
+with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    for rel in CODE:
+        z.write(OUT / rel, rel)
+zbytes = zpath.read_bytes()
+print("runtime:", RUNTIME, "| update.zip:", len(zbytes), "bytes", flush=True)
+
 # ---------- 4) ตัวเปิดโปรแกรม ----------
 subprocess.run([r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe", "-nologo", "-target:winexe",
                 "-codepage:65001", f"-win32icon:{SRC / 'app.ico'}", "-r:System.Windows.Forms.dll",
@@ -119,3 +162,9 @@ if not iscc:
 subprocess.run([str(iscc), "/Q", f"/DStaging={OUT}", f"/DOutDir={DIST}", f"/DIcon={SRC / 'app.ico'}",
                 str(HERE / "Melodrop.iss")], check=True)
 print("setup ok:", DIST / "Melodrop-Setup.exe")
+(DIST / "update.json").write_text(json.dumps({
+    "version": APP_VERSION, "runtime": RUNTIME,
+    "update": {"asset": zpath.name, "size": len(zbytes), "sha256": hashlib.sha256(zbytes).hexdigest()},
+    "setup": {"asset": "Melodrop-Setup.exe", "size": (DIST / "Melodrop-Setup.exe").stat().st_size},
+}, indent=1), encoding="utf-8")
+print("แนบใน Release tag v" + APP_VERSION + ": Melodrop-Setup.exe, Melodrop-update.zip, update.json")

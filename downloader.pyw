@@ -46,7 +46,7 @@ MEDIA_EXT = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac", 
              ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".flv", ".m4v", ".3gp", ".ts"}
 BIN_DIR = APP_DIR / "bin"
 CONFIG = APP_DIR / "config.json"
-APP_VERSION = "1.1"
+APP_VERSION = "1.2"
 RELEASES_API = "https://api.github.com/repos/NearDai/Melodrop/releases/latest"
 RELEASES_PAGE = "https://github.com/NearDai/Melodrop/releases/latest"
 ICON_FILE = APP_DIR / "app.ico"
@@ -159,8 +159,9 @@ EN = {
     "แยกเสียงด้วย CPU: ช้ากว่าการ์ดจอหลายเท่า":
         "Separating on the CPU: several times slower",
     "ไม่มีตัวเลือกในหมวดนี้": "No options in this category",
-    "แยกเสียงจากคลิปนี้": "Separate this video",
-    "เลือกไฟล์แล้วแยกเสียง…": "Choose a file to separate…",
+    "เปลี่ยนไฟล์…": "Change file…",
+    "เลือกไฟล์แล้ว กดแยกเสียงได้เลย": "File chosen. Press Separate",
+    "แยกทีละไฟล์: เลือก {name} ไว้แล้ว (ไฟล์อื่นลากมาใหม่ทีหลัง)": "One file at a time: {name} is chosen (drop the others later)",
     "เลือกแบบไฟล์ แล้วกดดาวน์โหลด": "Choose a format, then press Download",
     "เลือกโมเดล แล้วกดแยกเสียง": "Choose a model, then press Separate",
     "ลากไฟล์เพลง/คลิปมาวาง หรือกดเลือกไฟล์ เพื่อแยกเสียงร้อง":
@@ -215,8 +216,6 @@ EN = {
     "รอให้งานที่ทำอยู่เสร็จก่อน": "Wait for the current job to finish",
     "กำลังทำงานอยู่ รอให้เสร็จก่อนแล้วค่อยลากไฟล์ใหม่": "Busy. Wait for the current job before dropping another file",
     "✘ {name} ไม่ใช่ไฟล์เพลงหรือคลิป": "✘ {name} is not a song or video file",
-    "แยกทีละไฟล์: เริ่มจาก {name} (ไฟล์อื่นลากมาใหม่ทีหลัง)":
-        "One file at a time: starting with {name} (drop the others later)",
     "ลากมาได้แค่ไฟล์เพลง/คลิป หรือลิงก์ YouTube": "Only song/video files or YouTube links can be dropped",
     # แยกเสียง
     "ยังไม่ได้ติดตั้งตัวแยกเสียง": "Vocal separator not installed",
@@ -315,6 +314,23 @@ EN = {
     "ดาวน์โหลดและติดตั้ง Melodrop {v}?\nโปรแกรมจะปิดเองตอนเริ่มติดตั้ง (การตั้งค่าและส่วนเสริมยังอยู่ครบ)":
         "Download and install Melodrop {v}?\nThe program closes when setup starts (settings and add-ons are kept)",
     "กำลังโหลด Melodrop {v}…  {pct}%": "Downloading Melodrop {v}…  {pct}%",
+    "กำลังโหลด Melodrop {v}…": "Downloading Melodrop {v}…",
+    "ประมวลผลด้วย NPU": "Process with NPU",
+    "ใช้ {npu} ช่วยแยกเสียงโหมดเร็ว เร็วกว่า CPU ราว 2-3 เท่า": "Uses {npu} for Fast mode, about 2-3x faster than CPU",
+    "ประมวลผลด้วย NPU: กำลังโหลด": "Process with NPU: downloading",
+    "ประมวลผลด้วย NPU: กำลังติดตั้ง…": "Process with NPU: installing…",
+    "ไม่พบ NPU (อาจต้องอัปเดตไดรเวอร์ Intel NPU)": "NPU not found (the Intel NPU driver may need an update)",
+    "AI แยกเสียง: พร้อม · ใช้ NPU": "AI separation: ready · using NPU",
+    "แยกเสียงด้วย NPU (โหมดเร็ว · โมเดลอื่นใช้การ์ดจอหรือ CPU)": "Separating with the NPU (Fast mode · other models use the GPU or CPU)",
+    "กำลังเตรียม NPU… (ครั้งแรกราว 30 วินาที ครั้งต่อไปเร็ว)": "Preparing the NPU… (about 30 s the first time, quick after that)",
+    "มี Melodrop รุ่นใหม่ {v} · อัปเดตเฉพาะโปรแกรม ({s})": "Melodrop {v} is available · program only ({s})",
+    "มี Melodrop รุ่นใหม่ {v} · ต้องโหลดชุดติดตั้งใหม่ ({s})": "Melodrop {v} is available · full setup needed ({s})",
+    " + ตัวโหลด YouTube": " + YouTube downloader",
+    "อัปเดตเป็น Melodrop {v}?\nโหลดเฉพาะส่วนที่เปลี่ยน ({s}) แล้วโปรแกรมจะเปิดใหม่เอง":
+        "Update to Melodrop {v}?\nOnly the changed part is downloaded ({s}), then the program restarts",
+    "กำลังอัปเดตตัวโหลด YouTube": "Updating the YouTube downloader",
+    "ไฟล์อัปเดตไม่ตรงกับที่ประกาศไว้ ลองใหม่อีกครั้ง": "The update file doesn't match. Please try again",
+    "ไฟล์อัปเดตไม่ถูกต้อง": "The update file is invalid",
     "โหลดไม่ครบ": "Download incomplete",
     "ลบเสียงก้องในเสียงร้อง": "Remove reverb from vocals",
     "ลบเสียงซ่าในเสียงร้อง": "Remove noise from vocals",
@@ -579,11 +595,37 @@ ADDONS = (
      ["mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt"]),
 )
 PACK_MB = {"gpu": 2100, "cpu": 300}  # ชุด AI (PyTorch + ส่วนประกอบ)
+# ส่วนเสริม NPU: OpenVINO (โหลดราว 87 MB ตัดส่วนที่ไม่ใช้แล้วเหลือราว 180 MB) ใช้กับโหมดเร็ว
+NPU_PKG = "openvino==2026.5.0"
+NPU_MB = 87
+NPU_DROP = ("openvino_intel_gpu_plugin.dll", "openvino_tensorflow_frontend.dll", "openvino_tensorflow_lite_frontend.dll",
+            "openvino_pytorch_frontend.dll", "openvino_gguf_frontend.dll", "openvino_paddle_frontend.dll",
+            "openvino_jax_frontend.dll", "openvino_hetero_plugin.dll", "openvino_auto_batch_plugin.dll",
+            "openvino_c.dll", "cache.json")
+
+
+def find_npu() -> str:
+    """ชื่อ NPU ของ Intel ในเครื่อง (เช่น "Intel(R) AI Boost") ไม่มีคืนข้อความว่าง"""
+    if os.name != "nt":
+        return ""
+    try:
+        r = subprocess.run(["pnputil", "/enum-devices", "/class", "ComputeAccelerator"], capture_output=True,
+                           timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
+        out = r.stdout.decode("utf-8", "replace") + r.stdout.decode("mbcs", "replace")
+        m = re.search(r"(Intel\(R\) AI Boost|Intel[^\r\n]*NPU[^\r\n]*)", out)
+        return m[1].strip() if m else ""
+    except Exception:
+        return ""
 
 
 def mb_text(mb: float) -> str:
     return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
 MODEL_DIR = APP_DIR / "models"
+NPU_DIR = APP_DIR / "npu"
+
+
+def npu_ready() -> bool:
+    return (NPU_DIR / "openvino" / "libs" / "openvino_intel_npu_plugin.dll").is_file()
 
 
 def sep_detail(m: dict, level: str) -> str:
@@ -2095,7 +2137,10 @@ class App(ctk.CTk, *DND_BASES):
         self.volume = cfg.get("volume", 40)
         self.has_gpu = bool(shutil.which("nvidia-smi"))  # การ์ดจอ NVIDIA
         self.pack_ok = full_ready()  # มีชุด AI เพิ่มแล้วหรือยัง
-        self.device = cfg.get("device", "gpu") if self.has_gpu else "cpu"  # แยกเสียงด้วย gpu / cpu
+        self.npu_name = find_npu()  # NPU ของ Intel (ไม่มี = "")
+        self.device = cfg.get("device", "gpu") if self.has_gpu else "cpu"  # แยกเสียงด้วย gpu / npu / cpu
+        if cfg.get("device") == "npu":
+            self.device = "npu" if self.npu_name and npu_ready() else ("gpu" if self.has_gpu else "cpu")
         self.pv_w = cfg.get("pv_w", 384) if isinstance(cfg.get("pv_w"), int) else 384  # กว้างภาพในหน้าต่างผล
         self.pv_wave = cfg.get("pv_wave") if isinstance(cfg.get("pv_wave"), int) else None  # สูงคลื่นเสียง
         self.sep_out = cfg.get("sep_out", "audio") if cfg.get("sep_out") in ("audio", "video") else "audio"
@@ -2109,6 +2154,8 @@ class App(ctk.CTk, *DND_BASES):
         self.app_latest = None  # Melodrop รุ่นล่าสุดบน GitHub Releases {"version", "url", "size", "page"}
         self.updated = False
         self.checking = False  # กำลังเช็กอัปเดต (กดปุ่มเช็ก)
+        self.sep_file = None  # ไฟล์ในเครื่องที่เลือกไว้ รอกดแยกเสียง
+        self.job_pct = None  # เปอร์เซ็นต์รวมของงานแยกเสียงที่ทำอยู่ (None = ไม่ได้แยกเสียงอยู่)
         self.check_state = ""  # "" ยังไม่ได้กดเช็ก / "ok" เช็กแล้ว / "fail" เช็กไม่ได้
         self.extras = [x for x in cfg.get("extras", []) if x in dict(self.EXTRAS)]  # ทำเพิ่มหลังแยก
         self.sep_level = cfg.get("sep_level", "normal") if cfg.get("sep_level") in dict(SEP_LEVELS) else "normal"
@@ -2234,16 +2281,18 @@ class App(ctk.CTk, *DND_BASES):
             hover_color=ACCENT_HOVER, text_color=ON_ACCENT, text_color_disabled=ON_ACCENT, font=F(16, "bold"),
             command=self.main_action, state="disabled",
         )
-        self.dl_btn.pack(side="left", fill="x", expand=True)
+        self.dl_btn.pack(side="left", fill="x", expand=True, pady=(0, S(8)))
+        self.job_bar = tk.Canvas(drow, height=S(56), bg=CARD, bd=0, highlightthickness=0)
+        self.job_bar.bind("<Configure>", lambda _e: self.draw_job_bar())
         self.stop_btn = ctk.CTkButton(
             drow, text=T("หยุด"), width=90, height=48, corner_radius=R + 2 if R < 20 else 24, fg_color=CARD,
             hover_color=LINE, border_width=2, border_color=LINE, text_color=TEXT,
             text_color_disabled=MUTED, font=F(14), command=self.cancel.set, state="disabled",
         )
-        self.stop_btn.pack(side="left", padx=(8, 0))
+        self.stop_btn.pack(side="left", padx=(8, 0), pady=(0, S(8)))
         self.bar = ctk.CTkProgressBar(acti, height=6, corner_radius=3, progress_color=ACCENT, fg_color=LINE)
         self.bar.set(0)
-        self.bar.pack(fill="x", pady=(S(12), 0))
+        self.bar.pack(fill="x", pady=(S(4), 0))
 
         self.content_scroll = ScrollList(work, 100, page=True)
         self.content_scroll.pack(fill="both", expand=True)
@@ -2284,12 +2333,15 @@ class App(ctk.CTk, *DND_BASES):
             hover_color=LINE2, text_color=TEXT, font=F(13, "bold"), command=self.separate_local,
         )
         self.local_btn.pack(side="right", padx=S(16))
+        self.local_clear = ctk.CTkButton(  # เอาไฟล์ที่เลือกออก
+            drop, text="\u2715", width=34, height=34, corner_radius=17, fg_color=CARD, hover_color=LINE,
+            text_color=MUTED, font=F(13), command=lambda: self.set_sep_file(None))
         dicon = tk.Label(drop, text="\u266b", font=(SYMBOL, -S(24)), fg=ACCENT, bg=CARD, bd=0, cursor="hand2")
         dicon.pack(side="left", padx=(S(16), S(12)), pady=S(12))
         dtext = Box(drop, bg=CARD)
         dtext.pack(side="left", fill="x", expand=True, pady=S(4))
-        b = L(dtext, "mp3 · m4a · wav · flac · mp4 · mkv · mov", 12,
-              color=TEXT, bg=CARD, anchor="w", cursor="hand2")
+        b = self.local_lbl = L(dtext, "mp3 · m4a · wav · flac · mp4 · mkv · mov", 12,
+                               color=TEXT, bg=CARD, anchor="w", cursor="hand2")
         b.pack(fill="x")
         for w in (drop, dicon, dtext, b):
             w.bind("<Button-1>", lambda _e: self.separate_local())
@@ -2411,11 +2463,12 @@ class App(ctk.CTk, *DND_BASES):
         self.dev_seg = ctk.CTkFrame(fhead, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0,
                                     border_color=LINE)
         self.dev_btns = {}
-        for i, (key, label) in enumerate((("gpu", T("การ์ดจอ (GPU)")), ("cpu", "CPU"))):
+        devs = [("gpu", T("การ์ดจอ (GPU)"))] + ([("npu", "NPU")] if self.npu_name and npu_ready() else []) + [("cpu", "CPU")]
+        for i, (key, label) in enumerate(devs):
             b = ctk.CTkButton(self.dev_seg, text=label, width=120 if key == "gpu" else 80, height=30,
                               corner_radius=max(R - 3, 4), font=F(13, "bold"),
                               command=lambda k=key: self.set_device(k))
-            b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == 1 else 2), pady=4)
+            b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == len(devs) - 1 else 2), pady=4)
             self.dev_btns[key] = b
         self.dev_lbl = L(fhead, T("ประมวลผลด้วย"), 12)
         self.paint_device()
@@ -2449,7 +2502,11 @@ class App(ctk.CTk, *DND_BASES):
             ).pack(anchor="w", pady=S(4))
             self.extra_vars[key] = var
         self.addon_rows = {}
-        for key, name, desc, models in ADDONS:  # ส่วนเสริมที่ยังไม่ได้โหลด
+        items = [(k, n, d) for k, n, d, _m in ADDONS]
+        if self.npu_name:
+            items.append(("npu", "ประมวลผลด้วย NPU", T("ใช้ {npu} ช่วยแยกเสียงโหมดเร็ว เร็วกว่า CPU ราว 2-3 เท่า",
+                                                         npu=self.npu_name)))
+        for key, name, desc in items:  # ส่วนเสริมที่ยังไม่ได้โหลด
             if self.addon_ok(key):
                 continue
             row = tk.Frame(ex, bg=CARD, bd=0, highlightthickness=1, highlightbackground=LINE, highlightcolor=LINE)
@@ -2581,7 +2638,8 @@ class App(ctk.CTk, *DND_BASES):
     def system_text(self) -> str:
         if not fast_ready():
             return T("AI แยกเสียง: ยังไม่ติดตั้ง")
-        return T("AI แยกเสียง: พร้อม · ใช้การ์ดจอ") if self.device == "gpu" else T("AI แยกเสียง: พร้อม · ใช้ CPU")
+        return {"gpu": T("AI แยกเสียง: พร้อม · ใช้การ์ดจอ"), "npu": T("AI แยกเสียง: พร้อม · ใช้ NPU")}.get(
+            self.device, T("AI แยกเสียง: พร้อม · ใช้ CPU"))
 
     # ---------- เลือกว่าจะแยกเสียงด้วยการ์ดจอหรือ CPU ----------
     def set_device(self, key: str):
@@ -2592,8 +2650,9 @@ class App(ctk.CTk, *DND_BASES):
         self.save_cfg()
         self.sys_lbl.configure(text=self.system_text())
         if not self.busy:
-            self.set_status(T("แยกเสียงด้วยการ์ดจอ (เร็ว)") if key == "gpu" else
-                            T("แยกเสียงด้วย CPU: ช้ากว่าการ์ดจอหลายเท่า"))
+            self.set_status({"gpu": T("แยกเสียงด้วยการ์ดจอ (เร็ว)"),
+                             "npu": T("แยกเสียงด้วย NPU (โหมดเร็ว · โมเดลอื่นใช้การ์ดจอหรือ CPU)")}.get(
+                key, T("แยกเสียงด้วย CPU: ช้ากว่าการ์ดจอหลายเท่า")))
 
     def set_sep_level(self, key: str):
         self.sep_level = key
@@ -2651,7 +2710,7 @@ class App(ctk.CTk, *DND_BASES):
 
     def hint(self) -> str:
         if self.mode == "separate":
-            return T(self.HINTS[2] if self.url_sep_ok() else self.HINTS[3])
+            return T(self.HINTS[2] if self.sep_ready() else self.HINTS[3])
         return T(self.HINTS[1] if self.info_url else self.HINTS[0])
 
     def set_extras(self):
@@ -2668,7 +2727,9 @@ class App(ctk.CTk, *DND_BASES):
             sec.pack_forget()
         if sep:
             self.sec_local.pack(fill="x")
-        if self.choose:  # รอให้เลือกคลิปเดียว/ทั้งเพลย์ลิสต์ ยังไม่แสดงอย่างอื่น
+        if sep and self.sep_file:  # เลือกไฟล์ในเครื่องไว้: ใช้ไฟล์นั้น ไม่แสดงคลิปจากลิงก์
+            has = False
+        elif self.choose:  # รอให้เลือกคลิปเดียว/ทั้งเพลย์ลิสต์ ยังไม่แสดงอย่างอื่น
             self.sec_choose.pack(fill="x")
             has = False
         if has:
@@ -2706,9 +2767,44 @@ class App(ctk.CTk, *DND_BASES):
             if not self.folder_row.winfo_manager():
                 self.folder_row.pack(fill="x", pady=(0, S(10)), before=self.dl_row)
 
+    def draw_job_bar(self):
+        """หลอดแทนปุ่มแยกเสียง: พื้นจาง + ส่วนที่ทำแล้วสีหลัก + ตัวเลขเปอร์เซ็นต์ตรงกลาง"""
+        c = self.job_bar
+        w, h = c.winfo_width(), c.winfo_height()
+        if w < 10 or h < 10:
+            return
+        from PIL import ImageDraw, ImageFilter, ImageTk
+
+        f = min(max((self.job_pct or 0) / 100, 0.0), 1.0)
+        # วาดด้วย PIL ขนาด 2 เท่าแล้วย่อ (ขอบเรียบ) ส่วนที่ทำแล้วมีเงานุ่มด้านล่าง เหมือนลอยขึ้นมา
+        k = 2
+        W, H = w * k, h * k
+        sh = S(7) * k  # ที่ว่างด้านล่างไว้ให้เงา
+        x0, x1, y0, y1 = S(2) * k, W - S(2) * k, S(1) * k, H - sh
+        bh = y1 - y0
+        img = Image.new("RGB", (W, H), CARD)
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle((x0, y0, x1, y1), radius=bh / 2, fill=LINE)
+        fx = x0 + max((x1 - x0) * f, bh)
+        if f > 0:
+            m = Image.new("L", (W, H), 0)
+            ImageDraw.Draw(m).rounded_rectangle((x0, y0 + S(3) * k, fx, y1 + S(3) * k), radius=bh / 2, fill=255)
+            m = m.filter(ImageFilter.GaussianBlur(S(4) * k)).point(lambda v: int(v * 0.45))
+            img.paste(Image.new("RGB", (W, H), blend(ACCENT, "#000000", 0.35)), (0, 0), m)
+            d.rounded_rectangle((x0, y0, fx, y1), radius=bh / 2, fill=ACCENT)
+        self.job_img = ImageTk.PhotoImage(img.resize((w, h), Image.LANCZOS))
+        c.delete("all")
+        c.create_image(0, 0, anchor="nw", image=self.job_img)
+        on_fill = fx / k > w / 2 + S(20)  # ตัวเลขอยู่บนส่วนที่ทำแล้ว = สีบนพื้นหลัก
+        c.create_text(w / 2, (y0 + y1) / 2 / k, text=f"{self.job_pct or 0}%", fill=ON_ACCENT if on_fill else TEXT,
+                      font=TF(16, "bold"))
+
     def main_action(self):
-        if self.mode == "separate" and not self.url_sep_ok():
-            self.separate_local()
+        if self.mode == "separate":
+            if self.sep_file:
+                self.separate_file(self.sep_file)
+            elif self.url_sep_ok():
+                self.download()
         else:
             self.download()
 
@@ -2718,10 +2814,14 @@ class App(ctk.CTk, *DND_BASES):
     # ---------- ส่วนเสริม ----------
     def addon_ok(self, key: str) -> bool:
         """ส่วนเสริมนี้โหลดแล้ว: มีชุด AI และไฟล์โมเดลครบ"""
+        if key == "npu":
+            return npu_ready()
         models = next(m for k, _n, _d, m in ADDONS if k == key)
         return self.pack_ok and all((MODEL_DIR / m).is_file() for m in models)
 
     def addon_mb(self, key: str) -> float:
+        if key == "npu":
+            return NPU_MB
         models = next(m for k, _n, _d, m in ADDONS if k == key)
         mb = sum(MODEL_MB[m] for m in models if not (MODEL_DIR / m).is_file())
         return mb + (0 if self.pack_ok else PACK_MB["gpu" if self.has_gpu else "cpu"])
@@ -2733,12 +2833,24 @@ class App(ctk.CTk, *DND_BASES):
         return [x for x in self.extras if self.addon_ok(x)]
 
     def refresh_action(self):
+        running = self.busy and self.job_pct is not None and self.mode == "separate"
+        # กำลังแยกเสียง: ปุ่มกลายเป็นหลอดวิ่งซ้ายไปขวา บอกเปอร์เซ็นต์รวมทั้งงาน
+        if running and not self.job_bar.winfo_manager():
+            self.dl_btn.pack_forget()
+            self.job_bar.pack(side="left", fill="x", expand=True, before=self.stop_btn)
+        elif not running and self.job_bar.winfo_manager():
+            self.job_bar.pack_forget()
+            self.dl_btn.pack(side="left", fill="x", expand=True, pady=(0, S(8)), before=self.stop_btn)
+        if running:
+            self.draw_job_bar()
         if self.mode == "separate":
-            text = T("แยกเสียงจากคลิปนี้") if self.url_sep_ok() else T("เลือกไฟล์แล้วแยกเสียง…")
-            ok = True
+            text = T("แยกเสียง")
+            ok = self.sep_ready()
         else:
             text, ok = T("ดาวน์โหลด"), bool(self.selected) and not self.choose and not (self.is_playlist and not self.pl_sel)
-        self.dl_btn.configure(text=text, state="normal" if ok and not self.busy else "disabled")
+        live = ok  # ยังกดไม่ได้ (ไม่มีลิงก์/ไฟล์) = สีเทา
+        self.dl_btn.configure(text=text, state="normal" if ok and not self.busy else "disabled",
+                              fg_color=ACCENT if live else LINE2, text_color_disabled=ON_ACCENT if live else MUTED)
 
     # ---------- ไฟล์ของฉัน ----------
     def refresh_files(self):
@@ -3398,6 +3510,8 @@ class App(ctk.CTk, *DND_BASES):
         self.paint_items()
 
     def show_info(self, url: str, info: dict):
+        if self.sep_file:
+            self.set_sep_file(None)
         self.choose = None
         self.info_url = url
         self.last_info = (url, info)
@@ -3543,6 +3657,8 @@ class App(ctk.CTk, *DND_BASES):
             return
         if self.selected.opt["kind"] == "sep" and not self.check_ai():
             return
+        if self.selected.opt["kind"] == "sep":
+            self.job_pct = 0
         folder = Path(self.folder)
         folder.mkdir(parents=True, exist_ok=True)
         self.cancel.clear()
@@ -3568,9 +3684,20 @@ class App(ctk.CTk, *DND_BASES):
     def download_worker(self, url: str, opt: dict, folder: Path, cut: tuple[float, float] | None = None):
         emit = self.events.put
 
+        # แยกเสียงจากลิงก์: ไฟล์ที่ต้องโหลด (ภาพ+เสียงแยกกัน = 2) ไว้คิดเปอร์เซ็นต์รวม
+        parts = {"n": 2 if opt["kind"] == "sep" and "+" in (opt.get("video_format") or "").split("/")[0] else 1,
+                 "done": 0}
+
         def hook(d):
             if self.cancel.is_set():
                 raise yt_dlp.utils.DownloadCancelled(T("ผู้ใช้กดหยุด"))
+            if d["status"] == "finished":
+                parts["done"] += 1
+            if d["status"] == "downloading" and opt["kind"] == "sep":
+                t = d.get("total_bytes") or d.get("total_bytes_estimate")
+                if t:
+                    f = min((parts["done"] + d.get("downloaded_bytes", 0) / t) / parts["n"], 1.0)
+                    emit(("overall", 0.25 * f))
             if d["status"] == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate")
                 info = d.get("info_dict") or {}
@@ -3639,7 +3766,7 @@ class App(ctk.CTk, *DND_BASES):
                 base = safe_name(self.info_title)
                 if cut:
                     base += f" ({cut_label(cut)})"
-                self.separate_job(src, base, folder, opt["model"], tmp)
+                self.separate_job(src, base, folder, opt["model"], tmp, start=0.25)
                 return
             if self.cancel.is_set():
                 emit(("finish", (T("หยุดแล้ว"), MUTED)))
@@ -3715,9 +3842,9 @@ class App(ctk.CTk, *DND_BASES):
                 return
             if self.page_key != "separate":
                 self.set_mode("separate")
-            self.separate_file(media[0])
-            if len(media) > 1 and self.busy:
-                self.set_status(T("แยกทีละไฟล์: เริ่มจาก {name} (ไฟล์อื่นลากมาใหม่ทีหลัง)", name=Path(media[0]).name))
+            self.set_sep_file(media[0])
+            if len(media) > 1:
+                self.set_status(T("แยกทีละไฟล์: เลือก {name} ไว้แล้ว (ไฟล์อื่นลากมาใหม่ทีหลัง)", name=Path(media[0]).name))
             return
         text = data.strip().strip("{}")
         if re.match(r"https?://", text):
@@ -3761,8 +3888,53 @@ class App(ctk.CTk, *DND_BASES):
         self.stop_btn.configure(state="normal")
         threading.Thread(target=self.addon_worker, args=(key,), daemon=True).start()
 
+    def npu_worker(self):
+        """เธรดเบื้องหลัง: โหลด OpenVINO ไว้ในโฟลเดอร์ npu (แยกจากไลบรารีหลัก) ตัดส่วนที่ไม่ใช้ แล้วลองเปิด NPU"""
+        emit = self.events.put
+        tmp = APP_DIR / "npu.tmp"
+
+        def prog(frac, text):
+            emit(("addon", ("npu", frac)))
+            emit(("status", text))
+
+        try:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not self.pip_run(["--no-deps", "--target", str(tmp), NPU_PKG],
+                                T("ประมวลผลด้วย NPU: กำลังโหลด"), on_progress=prog):
+                shutil.rmtree(tmp, ignore_errors=True)
+                emit(("addon_fail", "npu"))
+                emit(("finish", (T("ยกเลิกแล้ว"), MUTED)))
+                return
+            emit(("status", T("ประมวลผลด้วย NPU: กำลังติดตั้ง…")))
+            ov = tmp / "openvino"
+            for d in ("include", "tools"):
+                shutil.rmtree(ov / d, ignore_errors=True)
+            for f in (ov / "libs").iterdir():
+                if f.name in NPU_DROP or f.suffix == ".lib":
+                    f.unlink()
+            # ลองเปิดดูว่าเห็น NPU จริง
+            code = ("import os,sys;d=sys.argv[1];sys.path.insert(0,d);"
+                    "os.add_dll_directory(os.path.join(d,'openvino','libs'));"
+                    "import openvino as ov;print('NPU' in ov.Core().available_devices)")
+            no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            r = subprocess.run([str(self.python_exe()), "-c", code, str(tmp)], capture_output=True, creationflags=no_win)
+            if b"True" not in r.stdout:
+                raise RuntimeError(T("ไม่พบ NPU (อาจต้องอัปเดตไดรเวอร์ Intel NPU)") + " "
+                                   + r.stderr.decode("utf-8", "replace").strip()[-150:])
+            shutil.rmtree(NPU_DIR, ignore_errors=True)
+            os.replace(tmp, NPU_DIR)
+            self.device = "npu"
+            emit(("finish", (T("✔ โหลด{name}แล้ว", name=T("ประมวลผลด้วย NPU")), GOOD)))
+            emit(("addon_done", "npu"))
+        except Exception as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            emit(("addon_fail", "npu"))
+            emit(("finish", (T("✘ โหลดส่วนเสริมไม่สำเร็จ: ") + str(e)[:220], BAD)))
+
     def addon_worker(self, key: str):
         """เธรดเบื้องหลัง: โหลดชุด AI (ถ้ายังไม่มี) แล้วโหลดโมเดลของส่วนเสริม (แปลงเป็น 16 บิต)"""
+        if key == "npu":
+            return self.npu_worker()
         emit = self.events.put
         name = T(next(n for k, n, _d, _m in ADDONS if k == key))
 
@@ -3927,9 +4099,18 @@ class App(ctk.CTk, *DND_BASES):
         try:
             rel = get(RELEASES_API)
             ok = True
-            exe = next((a for a in rel.get("assets") or [] if a.get("name", "").lower().endswith(".exe")), None)
+            assets = {a.get("name", ""): a for a in rel.get("assets") or []}
+            exe = next((a for n, a in assets.items() if n.lower().endswith(".exe")), None)
             app_info = {"version": (rel.get("tag_name") or "").lstrip("vV"), "page": rel.get("html_url") or RELEASES_PAGE,
                         "url": exe and exe.get("browser_download_url"), "size": exe and exe.get("size")}
+            # update.json: รหัสชุดเครื่องมือของรุ่นใหม่ + ไฟล์โค้ดอย่างเดียว (เทียบกับเครื่องนี้ว่าต้องโหลดอะไร)
+            if "update.json" in assets:
+                man = get(assets["update.json"]["browser_download_url"])
+                z = assets.get((man.get("update") or {}).get("asset", ""))
+                app_info |= {"version": man.get("version") or app_info["version"], "runtime": man.get("runtime"),
+                             "zip_url": z and z.get("browser_download_url"),
+                             "zip_size": (man.get("update") or {}).get("size"),
+                             "zip_sha": (man.get("update") or {}).get("sha256")}
         except urllib.error.HTTPError as e:  # 404 = ยังไม่มี Release
             ok = ok or e.code == 404
         except Exception:
@@ -3945,7 +4126,15 @@ class App(ctk.CTk, *DND_BASES):
         elif self.updated:
             text = T("อัปเดตแล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่")
         elif self.app_update():
-            text = T("มี Melodrop รุ่นใหม่ {v}", v=self.app_latest["version"])
+            v, info = self.app_latest["version"], self.app_latest
+            if self.light_ok():
+                text = T("มี Melodrop รุ่นใหม่ {v} · อัปเดตเฉพาะโปรแกรม ({s})", v=v, s=human_size(info.get("zip_size") or 0))
+                if self.has_update():
+                    text += T(" + ตัวโหลด YouTube")
+            elif self.installed() and info.get("url"):
+                text = T("มี Melodrop รุ่นใหม่ {v} · ต้องโหลดชุดติดตั้งใหม่ ({s})", v=v, s=human_size(info.get("size") or 0))
+            else:
+                text = T("มี Melodrop รุ่นใหม่ {v}", v=v)
         elif self.has_update():
             text = T("มีอัปเดตใหม่")
         elif self.check_state == "fail":
@@ -3965,12 +4154,109 @@ class App(ctk.CTk, *DND_BASES):
         else:
             self.upd_btn.pack_forget()
 
+    @staticmethod
+    def local_runtime() -> str | None:
+        """รหัสชุดเครื่องมือที่ลงไว้ในเครื่องนี้ (ตัวติดตั้งเขียนไว้ใน runtime.json)"""
+        try:
+            return json.loads((APP_DIR.parent / "runtime.json").read_text(encoding="utf-8")).get("runtime")
+        except Exception:
+            return None
+
+    def light_ok(self) -> bool:
+        """รุ่นใหม่ใช้ชุดเครื่องมือเดิม = โหลดแค่โค้ดโปรแกรมพอ"""
+        info = self.app_latest or {}
+        return (self.installed() and bool(info.get("zip_url")) and bool(info.get("runtime"))
+                and info.get("runtime") == self.local_runtime())
+
     def do_update(self):
-        """ปุ่มอัปเดต: มี Melodrop รุ่นใหม่ = ติดตั้งรุ่นใหม่  ไม่งั้น = อัปเดต yt-dlp"""
+        """ปุ่มอัปเดต: เทียบกับเครื่องนี้ แล้วโหลดเฉพาะส่วนที่ต้องใช้
+        โค้ดเปลี่ยนอย่างเดียว = ไฟล์เล็ก  ชุดเครื่องมือเปลี่ยน = ตัวติดตั้งเต็ม  มีแค่ yt-dlp = อัปเดต yt-dlp"""
         if self.app_update():
-            self.update_app()
+            if self.light_ok():
+                self.update_light()
+            else:
+                self.update_app()
         else:
             self.update_ytdlp()
+
+    def update_light(self):
+        info = self.app_latest
+        if self.busy:
+            self.set_status(T("รอให้งานที่ทำอยู่เสร็จก่อน"), BAD)
+            return
+        if not messagebox.askyesno(
+                T("อัปเดต Melodrop"),
+                T("อัปเดตเป็น Melodrop {v}?\nโหลดเฉพาะส่วนที่เปลี่ยน ({s}) แล้วโปรแกรมจะเปิดใหม่เอง",
+                  v=info["version"], s=human_size(info.get("zip_size") or 0)), parent=self):
+            return
+        self.cancel.clear()
+        self.set_busy(True)
+        self.bar.set(0)
+        self.events.put(("stoppable", None))
+        also_ytdlp = self.has_update()
+
+        def work():
+            import hashlib
+
+            try:
+                if also_ytdlp:  # ตัวโหลด YouTube ก่อน (ไม่สำเร็จก็อัปเดตโปรแกรมต่อได้)
+                    try:
+                        user = ["--user"] if site.ENABLE_USER_SITE and yt_dlp.__file__.startswith(
+                            site.getusersitepackages()) else []
+                        self.pip_run(user + ["-U", "yt-dlp", "yt-dlp-ejs"], T("กำลังอัปเดตตัวโหลด YouTube"))
+                    except Exception:
+                        pass
+                self.events.put(("status", T("กำลังโหลด Melodrop {v}…", v=info["version"])))
+                req = urllib.request.Request(info["zip_url"], headers={"User-Agent": "Melodrop"})
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    data = r.read()
+                if self.cancel.is_set():
+                    raise yt_dlp.utils.DownloadCancelled()
+                if info.get("zip_sha") and hashlib.sha256(data).hexdigest() != info["zip_sha"]:
+                    raise RuntimeError(T("ไฟล์อัปเดตไม่ตรงกับที่ประกาศไว้ ลองใหม่อีกครั้ง"))
+                self.apply_code(data)
+                self.events.put(("restart", None))
+            except yt_dlp.utils.DownloadCancelled:
+                self.events.put(("finish", (T("หยุดแล้ว"), MUTED)))
+            except Exception as e:
+                self.events.put(("finish", (T("✘ อัปเดตไม่สำเร็จ: ") + str(e)[:200], BAD)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @staticmethod
+    def apply_code(data: bytes):
+        """แทนไฟล์โค้ดด้วยของใหม่จาก zip (สำรองของเดิมไว้ ถ้าพลาดคืนของเดิม)"""
+        import io as _io
+        import zipfile
+
+        root = APP_DIR.parent
+        ok_name = re.compile(r"^(app/[A-Za-z0-9_.-]+\.(pyw|py|json|ico)|LICENSE|THIRD_PARTY_NOTICES\.md)$")
+        with zipfile.ZipFile(_io.BytesIO(data)) as z:
+            files = {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
+        bad = [n for n in files if not ok_name.match(n)]
+        if bad or not files:
+            raise RuntimeError(T("ไฟล์อัปเดตไม่ถูกต้อง"))
+        backup = root / ".update_backup"
+        shutil.rmtree(backup, ignore_errors=True)
+        done = []
+        try:
+            for n, b in files.items():
+                dst = root / n
+                if dst.exists():
+                    (backup / n).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(dst, backup / n)
+                tmp = dst.with_name(dst.name + ".new")
+                tmp.write_bytes(b)
+                os.replace(tmp, dst)
+                done.append(n)
+        except Exception:
+            for n in done:  # คืนของเดิม
+                try:
+                    if (backup / n).exists():
+                        shutil.copy2(backup / n, root / n)
+                except OSError:
+                    pass
+            raise
 
     def update_app(self):
         info = self.app_latest
@@ -4052,7 +4338,8 @@ class App(ctk.CTk, *DND_BASES):
         threading.Thread(target=work, daemon=True).start()
 
     def separate_local(self):
-        if self.busy or not self.check_ai():
+        """เลือกไฟล์ในเครื่อง (ยังไม่เริ่ม รอกดแยกเสียง)"""
+        if self.busy:
             return
         path = filedialog.askopenfilename(
             parent=self, title=T("เลือกไฟล์เพลงหรือคลิป"),
@@ -4060,7 +4347,26 @@ class App(ctk.CTk, *DND_BASES):
                        (T("ทุกไฟล์"), "*.*")],
         )
         if path:
-            self.separate_file(path)
+            self.set_sep_file(path)
+
+    def set_sep_file(self, path: str | None):
+        """ไฟล์ที่จะแยกเสียง: เลือกไฟล์แล้ว ข้อมูลคลิปจากลิงก์ซ่อนไว้ (ใช้ไฟล์นี้แทน)  None = กลับไปใช้ลิงก์"""
+        self.sep_file = path
+        if path:
+            self.local_lbl.configure(text=Path(path).name, font=TF(13, "bold"))
+            self.local_btn.configure(text=T("เปลี่ยนไฟล์…"))
+            self.local_clear.pack(side="right", before=self.local_btn)
+            self.set_status(T("เลือกไฟล์แล้ว กดแยกเสียงได้เลย"))
+        else:
+            self.local_lbl.configure(text="mp3 · m4a · wav · flac · mp4 · mkv · mov", font=TF(12))
+            self.local_btn.configure(text=T("เลือกไฟล์…"))
+            self.local_clear.pack_forget()
+            self.set_status(self.hint())
+        self.layout()
+        self.refresh_action()
+
+    def sep_ready(self) -> bool:
+        return bool(self.sep_file) or self.url_sep_ok()
 
     def separate_file(self, path: str):
         if self.busy or not self.check_ai():
@@ -4070,6 +4376,7 @@ class App(ctk.CTk, *DND_BASES):
         folder = Path(self.folder)
         folder.mkdir(parents=True, exist_ok=True)
         self.cancel.clear()
+        self.job_pct = 0
         self.set_busy(True)
         self.bar.set(0)
         self.set_status(T("เตรียมไฟล์ {name}…", name=Path(path).name))
@@ -4077,9 +4384,15 @@ class App(ctk.CTk, *DND_BASES):
         threading.Thread(target=self.separate_job, args=(path, safe_name(Path(path).stem), folder, model, tmp),
                          daemon=True).start()
 
-    def separate_job(self, src: str, base: str, folder: Path, model: str, tmp: str):
-        """เธรดเบื้องหลัง: แปลงเป็น wav > เรียก separate.py (โปรเซสแยก กดหยุดได้) > เปิดหน้าต่างฟัง"""
+    def separate_job(self, src: str, base: str, folder: Path, model: str, tmp: str, start: float = 0.0):
+        """เธรดเบื้องหลัง: แปลงเป็น wav > เรียก separate.py (โปรเซสแยก กดหยุดได้) > เปิดหน้าต่างฟัง
+        start = เปอร์เซ็นต์รวมที่ทำไปแล้ว (แยกจากลิงก์: โหลดคลิปคือ 25% แรก)"""
         emit = self.events.put
+
+        def overall(f: float):  # f = ส่วนแยกเสียงที่ทำไปแล้ว 0..1 > เปอร์เซ็นต์รวม start..95%
+            emit(("overall", start + (0.95 - start) * f))
+
+        overall(0.0)
         emit(("busy", None))
         emit(("stoppable", None))
         emit(("status", T("เตรียมไฟล์เสียง…")))
@@ -4100,9 +4413,9 @@ class App(ctk.CTk, *DND_BASES):
             dur = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0.0
             if self.cancel.is_set():
                 raise yt_dlp.utils.DownloadCancelled()
-
+            overall(0.03)
             MODEL_DIR.mkdir(exist_ok=True)
-            env = os.environ | {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+            env = os.environ | {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "MELODROP_NPU_DIR": str(NPU_DIR)}
             py = Path(sys.executable)
             if py.name.lower() == "pythonw.exe" and (py.parent / "python.exe").exists():
                 py = py.parent / "python.exe"
@@ -4141,6 +4454,8 @@ class App(ctk.CTk, *DND_BASES):
                         emit(("status", f"{step_text()}…  {pct * 100:.0f}%"))
                         # หลายขั้น: หลอดเดียวไล่ตั้งแต่ขั้นแรกจนขั้นสุดท้าย (ตอนโหลดโมเดลแสดงเปอร์เซ็นต์ของการโหลด)
                         emit(("progress", pct if stage["name"] == "model" else (i - 1 + pct) / n))
+                        if stage["name"] == "separate":
+                            overall(0.03 + 0.97 * (i - 1 + pct) / n)
                     tail[:] = [ln for ln in re.split(r"[\r\n]+", text) if ln.strip()][-3:]
 
             def watch_cancel():
@@ -4163,6 +4478,7 @@ class App(ctk.CTk, *DND_BASES):
                     emit(("status", {
                         "load": T("กำลังเปิดตัวแยกเสียง (AI)…"),
                         "model": T("กำลังเตรียมโมเดล AI… (ครั้งแรกต้องดาวน์โหลดโมเดล รอสักครู่)"),
+                        "npu": T("กำลังเตรียม NPU… (ครั้งแรกราว 30 วินาที ครั้งต่อไปเร็ว)"),
                     }.get(rest) or step_text() + "…"))
                 elif kind == "DONE":
                     result = json.loads(rest)
@@ -4178,6 +4494,7 @@ class App(ctk.CTk, *DND_BASES):
             except OSError:
                 pass
             emit(("status", T("กำลังเตรียมเครื่องเล่น…")))
+            emit(("overall", 0.97))
             files = {k: f for k, f in result.items() if k in ("vocals", "backing", "music")}
             pcm = {k: load_pcm(self.ffmpeg or "ffmpeg", f) for k, f in files.items()}
             peaks = {k: pcm_peaks(a) for k, a in pcm.items()}
@@ -4201,6 +4518,7 @@ class App(ctk.CTk, *DND_BASES):
         self.confirm_btn.configure(state="disabled" if on else "normal", text=T("กำลังอ่าน…") if on and fetching else T("ยืนยัน"))
         self.refresh_action()
         self.local_btn.configure(state="disabled" if on else "normal")
+        self.local_clear.configure(state="disabled" if on else "normal")
         self.stop_btn.configure(state="normal" if on and not fetching else "disabled")
 
     def end_bar(self):
@@ -4215,6 +4533,11 @@ class App(ctk.CTk, *DND_BASES):
                 kind, val = self.events.get_nowait()
                 if kind in ("progress", "status"):
                     latest[kind] = val
+                    continue
+                if kind == "overall":
+                    if self.job_pct is not None:
+                        self.job_pct = max(self.job_pct, min(int(val * 100), 99))
+                        self.refresh_action()
                     continue
                 if kind == "busy":
                     latest.pop("progress", None)
@@ -4256,6 +4579,15 @@ class App(ctk.CTk, *DND_BASES):
                     elif ok and (self.app_update() or self.has_update()):
                         self.check_state = "ok"
                     self.paint_update()
+                elif kind == "restart":  # แทนโค้ดแล้ว: เปิดโปรแกรมใหม่ (รุ่นใหม่) แล้วปิดตัวนี้
+                    self.end_bar()
+                    try:
+                        subprocess.Popen([str(APP_DIR.parent / "Melodrop.exe")], close_fds=True)
+                    except OSError:
+                        self.set_busy(False)
+                        self.set_status(T("✔ อัปเดตแล้ว เปิดโปรแกรมใหม่เพื่อใช้รุ่นใหม่"), GOOD)
+                    else:
+                        self.after(300, self.destroy)
                 elif kind == "run_setup":  # เปิดตัวติดตั้งรุ่นใหม่ แล้วปิดโปรแกรมให้ติดตั้งทับได้
                     try:
                         subprocess.Popen([val, "/SP-"], close_fds=True)
@@ -4277,6 +4609,7 @@ class App(ctk.CTk, *DND_BASES):
                 elif kind == "addon_done":
                     self.pack_ok = full_ready()
                     self.rebuild()  # ตัวเลือกใหม่ (โมเดล/ระดับ/ติ๊ก) โผล่ขึ้นมา ส่วนเสริมที่โหลดแล้วหายจากรายการ
+                    self.save_cfg()  # NPU: เลือกใช้ NPU ให้เลย
                 elif kind == "addon_fail":
                     for r in getattr(self, "addon_rows", {}).values():
                         r["prog"].pack_forget()
@@ -4295,6 +4628,7 @@ class App(ctk.CTk, *DND_BASES):
                     self.thumb_lbl.configure(image=self.thumb)
                 elif kind == "finish":
                     latest.clear()
+                    self.job_pct = None
                     self.end_bar()
                     self.bar.set(1 if val[1] == GOOD else 0)
                     self.set_busy(False)

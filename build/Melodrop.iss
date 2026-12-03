@@ -1,6 +1,6 @@
 ; ตัวติดตั้ง Melodrop (สร้างจาก build_setup.py ซึ่งส่งค่า Staging / OutDir / Icon มาให้)
 #define AppName "Melodrop"
-#define AppVersion "1.1"
+#define AppVersion "1.2"
 
 [Setup]
 AppId={{6B3F2A8E-4C1D-4E7A-9B2F-8D5E1C7A3F90}

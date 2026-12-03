@@ -2,6 +2,9 @@
 ทำตามขั้นตอนเดียวกับ audio-separator (uvr_lib_v5 / MDXSeparator) ทุกอย่าง:
   STFT (hann, center, reflect) -> ตัดความถี่ต่ำ 3 ช่อง -> โมเดล -> iSTFT -> ต่อชิ้นแบบ overlap (หน้าต่าง hanning)
 """
+import os
+import sys
+
 import numpy as np
 
 # พารามิเตอร์ของ UVR-MDX-NET-Inst_HQ_3 (จาก mdx_model_data.json ของ audio-separator)
@@ -37,18 +40,51 @@ def _istft(spec, n_fft, hop, window):
     return out / np.where(wsum > 1e-11, wsum, 1.0)
 
 
-class MDXOnnx:
-    def __init__(self, model_path, name, providers=None, overlap=0.25):
-        import onnxruntime as ort
+class OVSession:
+    """รันโมเดลด้วย OpenVINO (เช่น NPU ของ Intel) เรียกใช้แบบเดียวกับ onnxruntime (.run)
+    ov_dir = โฟลเดอร์ส่วนเสริม NPU (มี openvino/ ข้างใน)  shape = ขนาดอินพุตคงที่ (NPU ต้องรู้ขนาดแน่นอน)"""
 
+    def __init__(self, model_path, ov_dir, device="NPU", shape=None):
+        libs = os.path.join(ov_dir, "openvino", "libs")
+        if ov_dir not in sys.path:
+            sys.path.insert(0, ov_dir)
+        os.add_dll_directory(libs)
+        os.environ["PATH"] = libs + os.pathsep + os.environ.get("PATH", "")
+        import openvino as ov
+
+        core = ov.Core()
+        core.set_property({"CACHE_DIR": os.path.join(ov_dir, "cache")})  # ครั้งแรกแปลงโมเดลนาน ครั้งต่อไปใช้ของเดิม
+        model = core.read_model(model_path)
+        if shape:
+            model.reshape(list(shape))
+        self.cm = core.compile_model(model, device, {"PERFORMANCE_HINT": "LATENCY"})
+        self.req = self.cm.create_infer_request()
+        self.out = self.cm.output(0)
+        self.device = device
+
+    def run(self, _names, feeds):
+        return [self.req.infer({0: next(iter(feeds.values()))})[self.out]]
+
+    def get_providers(self):
+        return [f"OpenVINO-{self.device}"]
+
+
+class MDXOnnx:
+    def __init__(self, model_path, name, providers=None, overlap=0.25, ov_dir=None):
+        """ov_dir: ใช้ NPU ผ่าน OpenVINO แทน onnxruntime"""
         p = MODELS[name]
         self.compensate, self.dim_f, self.dim_t, self.n_fft = p["compensate"], p["dim_f"], p["dim_t"], p["n_fft"]
         self.primary = p["primary"]
         self.overlap = overlap
-        opts = ort.SessionOptions()
-        opts.log_severity_level = 3
-        self.sess = ort.InferenceSession(model_path, sess_options=opts,
-                                         providers=providers or ["CPUExecutionProvider"])
+        if ov_dir:
+            self.sess = OVSession(model_path, ov_dir, "NPU", shape=(1, 4, self.dim_f, self.dim_t))
+        else:
+            import onnxruntime as ort
+
+            opts = ort.SessionOptions()
+            opts.log_severity_level = 3
+            self.sess = ort.InferenceSession(model_path, sess_options=opts,
+                                             providers=providers or ["CPUExecutionProvider"])
         self.providers = self.sess.get_providers()
         self.window = np.hanning(self.n_fft + 1)[:-1]  # hann แบบ periodic (เหมือน torch.hann_window)
         self.trim = self.n_fft // 2
