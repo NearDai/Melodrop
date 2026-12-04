@@ -33,6 +33,28 @@ MIRRORS = {
 }
 
 
+# ไฟล์ตั้งค่าของโมเดล RoFormer แต่ละตัว (ใช้ตอนแปลงเป็น ONNX)
+YAMLS = {
+    "vocals_mel_band_roformer.ckpt": "vocals_mel_band_roformer.yaml",
+    ENSEMBLE: "model_bs_roformer_ep_317_sdr_12.9755.yaml",
+    DEREVERB: "dereverb_mel_band_roformer_anvuew.yaml",
+    DENOISE: "denoise_mel_band_roformer_aufr33_sdr_27.9959_config.yaml",
+    KARAOKE: "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956_config.yaml",
+}
+
+
+def cuda_torch() -> bool:
+    """มี PyTorch รุ่นการ์ดจอ NVIDIA (CUDA) และมีการ์ด NVIDIA จริง: RoFormer ใช้ PyTorch (เร็วสุด)
+    ไม่ต้อง import torch (ช้า) แค่ดูรุ่นที่ติดตั้ง"""
+    import importlib.metadata as md
+    import shutil
+
+    try:
+        return "+cu" in md.version("torch") and bool(shutil.which("nvidia-smi"))
+    except Exception:
+        return False
+
+
 def say(kind: str, text: str):
     print(kind, text, flush=True)
 
@@ -156,8 +178,20 @@ def main():
         # ใช้การ์ดจอผ่าน DirectML (ได้ทุกยี่ห้อ) ถ้ามี onnxruntime-directml  ไม่มีก็ใช้ CPU
         import onnxruntime as ort
 
-        dml = device == "gpu" and "DmlExecutionProvider" in ort.get_available_providers()
-        need_torch = not model.endswith(".onnx") or len(steps) > 1
+        has_dml = "DmlExecutionProvider" in ort.get_available_providers()
+        dml = device == "gpu" and has_dml
+        # RoFormer: การ์ด NVIDIA ใช้ PyTorch (CUDA)  การ์ดจอยี่ห้ออื่นใช้ ONNX ผ่าน DirectML (แปลงจาก .ckpt ครั้งแรกครั้งเดียว)
+        rof_dml = (device in ("gpu", "npu") and has_dml and not cuda_torch()) or os.environ.get("MELODROP_ROF") == "onnx"
+        step_models = {"separate": model, "ensemble": ENSEMBLE, "dereverb": DEREVERB, "denoise": DENOISE,
+                       "karaoke": KARAOKE}
+        import rof_onnx
+
+        def uses_onnx_rof(mdl: str) -> bool:
+            return rof_dml and mdl in YAMLS
+
+        # ต้องมี PyTorch เมื่อ: มีขั้นที่ใช้ PyTorch / หรือต้องแปลงโมเดลเป็น ONNX (ครั้งแรก)
+        need_torch = any(not m.endswith(".onnx") and (not uses_onnx_rof(m) or not rof_onnx.ready(os.path.join(model_dir, m)))
+                         for m in (step_models[x] for x in steps))
         torch = Separator = None
         extra = {}
         if need_torch or (device == "gpu" and not dml):
@@ -207,10 +241,33 @@ def main():
             out = m.separate(mix[:, :2].T, progress=progress)
             return {k: write(os.path.join(out_dir, f"{tag}_{k}.wav"), v) for k, v in out.items()}
 
+        def run_rof(step: str, mdl: str, path: str, tag: str) -> dict:
+            """RoFormer แบบ ONNX บนการ์ดจอ (DirectML) ไม่มีไฟล์ ONNX ก็แปลงก่อน (ครั้งแรกครั้งเดียว ราว 1 นาที)"""
+            say("STEP", f"{steps.index(step) + 1} {n} {step}")
+            say("STAGE", "model")
+            ckpt = os.path.join(model_dir, mdl)
+            fresh = not os.path.exists(ckpt)
+            fetch_model(mdl, model_dir)
+            if fresh and os.path.exists(ckpt):
+                to_fp16(ckpt, model_dir)
+            if not rof_onnx.ready(ckpt):
+                say("STAGE", "convert")
+                rof_onnx.export(ckpt, os.path.join(model_dir, YAMLS[mdl]), log=lambda _s: None)
+            r = rof_onnx.RoformerOnnx(ckpt, ["DmlExecutionProvider", "CPUExecutionProvider"])
+            say("STAGE", "separate")
+            mix, sr = sf.read(path, dtype="float32", always_2d=True)
+            if mix.shape[1] == 1:
+                mix = np.repeat(mix, 2, axis=1)
+            out = r.separate(mix[:, :2].T, progress=progress)
+            del r
+            return {k.lower(): write(os.path.join(out_dir, f"{tag}_{k.lower()}.wav"), v) for k, v in out.items()}
+
         def run(step: str, mdl: str, path: str, tag: str) -> dict:
             """แยก 1 รอบด้วย audio-separator คืน {ชื่อส่วน (ตัวเล็ก): ไฟล์}"""
             if mdl.endswith(".onnx") and (dml or device == "npu" or torch is None or not torch.cuda.is_available()):
                 return run_onnx(step, mdl, path, tag)
+            if uses_onnx_rof(mdl):
+                return run_rof(step, mdl, path, tag)
             say("STEP", f"{steps.index(step) + 1} {n} {step}")
             sep = Separator(log_level=logging.WARNING, output_dir=out_dir, output_format="WAV",
                             model_file_dir=model_dir, **extra)
@@ -306,6 +363,22 @@ def fetch_mode(model_dir: str, models: list):
             if m.endswith(".ckpt"):
                 say("CONVERT", str(i))
                 to_fp16(path, model_dir)
+        # การ์ดจอที่ไม่ใช่ NVIDIA: เตรียมโมเดลแบบ ONNX ไว้ใช้กับ DirectML
+        try:
+            import onnxruntime as ort
+
+            dml = "DmlExecutionProvider" in ort.get_available_providers() and not cuda_torch()
+        except ImportError:
+            dml = False
+        dml = dml or os.environ.get("MELODROP_ROF") == "onnx"  # ทดสอบ/บังคับใช้แบบ ONNX
+        if dml:
+            import rof_onnx
+
+            for i, m in enumerate(models, 1):
+                path = os.path.join(model_dir, m)
+                if m in YAMLS and os.path.exists(path) and not rof_onnx.ready(path):
+                    say("ONNX", str(i))
+                    rof_onnx.export(path, os.path.join(model_dir, YAMLS[m]), log=lambda _s: None)
         say("DONE", "{}")
     except Exception as e:
         say("FAIL", f"{type(e).__name__}: {e}".replace("\n", " ")[:300])

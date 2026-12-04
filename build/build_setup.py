@@ -98,7 +98,7 @@ print("libs ok", flush=True)
 app = OUT / "app"
 (app / "bin").mkdir(parents=True)
 (app / "models").mkdir()
-for f in ("downloader.pyw", "separate.py", "mdx_onnx.py", "ai_pack.json", "app.ico"):
+for f in ("downloader.pyw", "separate.py", "mdx_onnx.py", "rof_onnx.py", "ai_pack.json", "app.ico"):
     shutil.copy2(SRC / f, app / f)
 for f in ("LICENSE", "THIRD_PARTY_NOTICES.md"):  # สัญญาอนุญาตของโปรแกรมและของที่แถมไปด้วย
     shutil.copy2(SRC / f, OUT / f)
@@ -114,7 +114,7 @@ import json
 import zipfile
 
 APP_VERSION = re.search(r'^APP_VERSION = "([^"]+)"', (SRC / "downloader.pyw").read_text(encoding="utf-8"), re.M)[1]
-CODE = ["app/downloader.pyw", "app/separate.py", "app/mdx_onnx.py", "app/ai_pack.json", "app/app.ico",
+CODE = ["app/downloader.pyw", "app/separate.py", "app/mdx_onnx.py", "app/rof_onnx.py", "app/ai_pack.json", "app/app.ico",
         "LICENSE", "THIRD_PARTY_NOTICES.md"]
 
 

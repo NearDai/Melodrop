@@ -46,7 +46,7 @@ MEDIA_EXT = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac", 
              ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".flv", ".m4v", ".3gp", ".ts"}
 BIN_DIR = APP_DIR / "bin"
 CONFIG = APP_DIR / "config.json"
-APP_VERSION = "1.2"
+APP_VERSION = "1.3"
 RELEASES_API = "https://api.github.com/repos/NearDai/Melodrop/releases/latest"
 RELEASES_PAGE = "https://github.com/NearDai/Melodrop/releases/latest"
 ICON_FILE = APP_DIR / "app.ico"
@@ -316,11 +316,14 @@ EN = {
     "กำลังโหลด Melodrop {v}…  {pct}%": "Downloading Melodrop {v}…  {pct}%",
     "กำลังโหลด Melodrop {v}…": "Downloading Melodrop {v}…",
     "ประมวลผลด้วย NPU": "Process with NPU",
+    "{name}: กำลังเตรียมโมเดลสำหรับการ์ดจอ (ขั้น {i}/{n})": "{name}: preparing the model for the graphics card (step {i}/{n})",
+    "กำลังเตรียมโมเดลสำหรับการ์ดจอ… (ครั้งแรกครั้งเดียว ราว 1 นาที)": "Preparing the model for the graphics card… (first time only, about 1 min)",
     "ใช้ {npu} ช่วยแยกเสียงโหมดเร็ว เร็วกว่า CPU ราว 2-3 เท่า": "Uses {npu} for Fast mode, about 2-3x faster than CPU",
     "ประมวลผลด้วย NPU: กำลังโหลด": "Process with NPU: downloading",
     "ประมวลผลด้วย NPU: กำลังติดตั้ง…": "Process with NPU: installing…",
     "ไม่พบ NPU (อาจต้องอัปเดตไดรเวอร์ Intel NPU)": "NPU not found (the Intel NPU driver may need an update)",
     "AI แยกเสียง: พร้อม · ใช้ NPU": "AI separation: ready · using NPU",
+    "พร้อม · ใช้ NPU": "Ready · using NPU",
     "แยกเสียงด้วย NPU (โหมดเร็ว · โมเดลอื่นใช้การ์ดจอหรือ CPU)": "Separating with the NPU (Fast mode · other models use the GPU or CPU)",
     "กำลังเตรียม NPU… (ครั้งแรกราว 30 วินาที ครั้งต่อไปเร็ว)": "Preparing the NPU… (about 30 s the first time, quick after that)",
     "มี Melodrop รุ่นใหม่ {v} · อัปเดตเฉพาะโปรแกรม ({s})": "Melodrop {v} is available · program only ({s})",
@@ -602,6 +605,23 @@ NPU_DROP = ("openvino_intel_gpu_plugin.dll", "openvino_tensorflow_frontend.dll",
             "openvino_pytorch_frontend.dll", "openvino_gguf_frontend.dll", "openvino_paddle_frontend.dll",
             "openvino_jax_frontend.dll", "openvino_hetero_plugin.dll", "openvino_auto_batch_plugin.dll",
             "openvino_c.dll", "cache.json")
+
+
+def find_gpu() -> str:
+    """ชื่อการ์ดจอที่ DirectML ใช้ได้ (ทุกยี่ห้อ) ไม่มีคืนข้อความว่าง"""
+    if os.name != "nt":
+        return ""
+    try:
+        r = subprocess.run(["pnputil", "/enum-devices", "/class", "Display"], capture_output=True, timeout=5,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        out = r.stdout.decode("utf-8", "replace") + r.stdout.decode("mbcs", "replace")
+        for line in out.splitlines():
+            val = line.split(":", 1)[-1].strip()
+            if re.search(r"NVIDIA|AMD|Radeon|Intel|Arc|Qualcomm|Adreno", val) and "Basic" not in val:
+                return val
+    except Exception:
+        pass
+    return ""
 
 
 def find_npu() -> str:
@@ -2135,7 +2155,9 @@ class App(ctk.CTk, *DND_BASES):
         self.folder = cfg.get("folder", str(DEFAULT_FOLDER))
         self.tab_name = cfg.get("tab", self.TABS[0])
         self.volume = cfg.get("volume", 40)
-        self.has_gpu = bool(shutil.which("nvidia-smi"))  # การ์ดจอ NVIDIA
+        self.has_nvidia = bool(shutil.which("nvidia-smi"))  # การ์ดจอ NVIDIA: ชุด AI รุ่น CUDA
+        self.gpu_name = find_gpu()  # การ์ดจอยี่ห้ออื่น ใช้ผ่าน DirectML (โหมดเร็ว + RoFormer แบบ ONNX)
+        self.has_gpu = self.has_nvidia or bool(self.gpu_name)
         self.pack_ok = full_ready()  # มีชุด AI เพิ่มแล้วหรือยัง
         self.npu_name = find_npu()  # NPU ของ Intel (ไม่มี = "")
         self.device = cfg.get("device", "gpu") if self.has_gpu else "cpu"  # แยกเสียงด้วย gpu / npu / cpu
@@ -2553,6 +2575,7 @@ class App(ctk.CTk, *DND_BASES):
         self.sep_rows = sep_rows
         self.pages[self.TABS[2]] = sep_page
         self.chosen[self.TABS[2]] = first
+        self.after_idle(self.paint_device)
 
         # ===== ไฟล์ของฉัน =====
         fp = self.files_page = Box(main)
@@ -2639,7 +2662,7 @@ class App(ctk.CTk, *DND_BASES):
         if not fast_ready():
             return T("AI แยกเสียง: ยังไม่ติดตั้ง")
         return {"gpu": T("AI แยกเสียง: พร้อม · ใช้การ์ดจอ"), "npu": T("AI แยกเสียง: พร้อม · ใช้ NPU")}.get(
-            self.device, T("AI แยกเสียง: พร้อม · ใช้ CPU"))
+            self.eff_device(), T("AI แยกเสียง: พร้อม · ใช้ CPU"))
 
     # ---------- เลือกว่าจะแยกเสียงด้วยการ์ดจอหรือ CPU ----------
     def set_device(self, key: str):
@@ -2668,9 +2691,26 @@ class App(ctk.CTk, *DND_BASES):
             b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
                         text_color=ON_ACCENT if on else MUTED)
 
+    def fast_selected(self) -> bool:
+        """เลือกโมเดลเร็ว (.onnx) อยู่: ตัวเดียวที่รันบน NPU ได้"""
+        row = self.chosen.get(self.TABS[2])
+        return bool(row) and row.opt.get("model", "").endswith(".onnx")
+
+    def eff_device(self) -> str:
+        """ที่ใช้จริง: เลือก NPU ไว้แต่ใช้โมเดลอื่น (NPU ใช้ไม่ได้) = ใช้การ์ดจอแทน (กลับมาเลือกเร็วก็กลับไปใช้ NPU)"""
+        if self.device == "npu" and not self.fast_selected():
+            return "gpu" if self.has_gpu else "cpu"
+        return self.device
+
     def paint_device(self):
+        nb = self.dev_btns.get("npu")
+        if nb is not None:  # ปุ่ม NPU ขึ้นเฉพาะตอนเลือกโมเดลเร็ว
+            if self.fast_selected() and not nb.winfo_manager():
+                nb.pack(side="left", padx=2, pady=4, before=self.dev_btns["cpu"])
+            elif not self.fast_selected() and nb.winfo_manager():
+                nb.pack_forget()
         for key, b in self.dev_btns.items():
-            on = key == self.device
+            on = key == self.eff_device()
             off = key == "gpu" and not self.has_gpu
             b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
                         text_color=ON_ACCENT if on else MUTED, text_color_disabled=MUTED,
@@ -2698,7 +2738,7 @@ class App(ctk.CTk, *DND_BASES):
         elif key == "files":
             self.refresh_files()
         else:
-            using = T("พร้อม · ใช้การ์ดจอ") if self.device == "gpu" else T("พร้อม · ใช้ CPU")
+            using = {"gpu": T("พร้อม · ใช้การ์ดจอ"), "npu": T("พร้อม · ใช้ NPU")}.get(self.eff_device(), T("พร้อม · ใช้ CPU"))
             have = [T(name) for key, name, _d, _m in ADDONS if self.addon_ok(key)]
             extra = T("ส่วนเสริมที่มี: {names}", names=", ".join(have)) if have else \
                 T("ยังไม่มีส่วนเสริม โหลดเพิ่มได้ที่หน้าแยกเสียง")
@@ -2824,7 +2864,7 @@ class App(ctk.CTk, *DND_BASES):
             return NPU_MB
         models = next(m for k, _n, _d, m in ADDONS if k == key)
         mb = sum(MODEL_MB[m] for m in models if not (MODEL_DIR / m).is_file())
-        return mb + (0 if self.pack_ok else PACK_MB["gpu" if self.has_gpu else "cpu"])
+        return mb + (0 if self.pack_ok else PACK_MB["gpu" if self.has_nvidia else "cpu"])
 
     def eff_level(self) -> str:
         return self.sep_level if self.addon_ok("fine") else "normal"
@@ -3626,6 +3666,8 @@ class App(ctk.CTk, *DND_BASES):
         if row.tab == self.TABS[2]:
             self.save_cfg()
             self.refresh_action()
+            self.paint_device()  # ปุ่ม NPU ขึ้น/ซ่อนตามโมเดลที่เลือก
+            self.sys_lbl.configure(text=self.system_text())
 
     # ---------- โฟลเดอร์ ----------
     def pick_folder(self):
@@ -3948,7 +3990,8 @@ class App(ctk.CTk, *DND_BASES):
             n = 0
             if not self.pack_ok:
                 spec = json.loads((APP_DIR / "ai_pack.json").read_text(encoding="utf-8"))
-                index = "https://download.pytorch.org/whl/" + ("cu130" if self.has_gpu else "cpu")
+                # NVIDIA: PyTorch รุ่น CUDA (2 GB)  ยี่ห้ออื่น/ไม่มีการ์ดจอ: รุ่น CPU (300 MB) RoFormer ไปรันบน DirectML แทน
+                index = "https://download.pytorch.org/whl/" + ("cu130" if self.has_nvidia else "cpu")
                 for args in (["--no-deps", "--index-url", index] + spec["torch"][:1],
                              ["--no-deps"] + spec["torch"][1:] + spec["libs"]):
                     n += 1
@@ -3994,6 +4037,9 @@ class App(ctk.CTk, *DND_BASES):
                 i, pct, got, total = rest.split()
                 label = T("{name}: กำลังโหลดโมเดล (ขั้น {i}/{n})", name=name, i=done + int(i), n=steps)
                 prog(int(pct) / 100, f"{label}…  {pct}%  ({human_size(int(got))} / {human_size(int(total))})")
+            elif kind == "ONNX":
+                label = T("{name}: กำลังเตรียมโมเดลสำหรับการ์ดจอ (ขั้น {i}/{n})", name=name, i=done + int(rest), n=steps)
+                prog(1.0, label + "…")
             elif kind == "CONVERT":
                 label = T("{name}: กำลังย่อโมเดล (ขั้น {i}/{n})", name=name, i=done + int(rest), n=steps)
                 prog(1.0, label + "…")
@@ -4420,7 +4466,7 @@ class App(ctk.CTk, *DND_BASES):
             if py.name.lower() == "pythonw.exe" and (py.parent / "python.exe").exists():
                 py = py.parent / "python.exe"
             proc = subprocess.Popen(
-                [str(py), str(APP_DIR / "separate.py"), wav, tmp, "track", model, str(MODEL_DIR), self.device,
+                [str(py), str(APP_DIR / "separate.py"), wav, tmp, "track", model, str(MODEL_DIR), self.eff_device(),
                  ",".join((MODEL_EXTRAS.get(model, []) if self.eff_level() == "fine" else []) + self.eff_extras())],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, creationflags=no_win,
             )
@@ -4479,6 +4525,7 @@ class App(ctk.CTk, *DND_BASES):
                         "load": T("กำลังเปิดตัวแยกเสียง (AI)…"),
                         "model": T("กำลังเตรียมโมเดล AI… (ครั้งแรกต้องดาวน์โหลดโมเดล รอสักครู่)"),
                         "npu": T("กำลังเตรียม NPU… (ครั้งแรกราว 30 วินาที ครั้งต่อไปเร็ว)"),
+                        "convert": T("กำลังเตรียมโมเดลสำหรับการ์ดจอ… (ครั้งแรกครั้งเดียว ราว 1 นาที)"),
                     }.get(rest) or step_text() + "…"))
                 elif kind == "DONE":
                     result = json.loads(rest)
