@@ -46,7 +46,7 @@ MEDIA_EXT = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".webm", ".aac", 
              ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".flv", ".m4v", ".3gp", ".ts"}
 BIN_DIR = APP_DIR / "bin"
 CONFIG = APP_DIR / "config.json"
-APP_VERSION = "1.3"
+APP_VERSION = "1.2.1"
 RELEASES_API = "https://api.github.com/repos/NearDai/Melodrop/releases/latest"
 RELEASES_PAGE = "https://github.com/NearDai/Melodrop/releases/latest"
 ICON_FILE = APP_DIR / "app.ico"

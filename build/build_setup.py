@@ -105,7 +105,8 @@ for f in ("LICENSE", "THIRD_PARTY_NOTICES.md"):  # สัญญาอนุญ�
 shutil.copy2(SRC / "bin" / "ffmpeg.exe", app / "bin" / "ffmpeg.exe")
 shutil.copy2(r"C:\Program Files\nodejs\node.exe", app / "bin" / "node.exe")  # yt-dlp ใช้ถอดรหัส YouTube
 for f in (SRC / "models").iterdir():  # โมเดลเร็ว + ไฟล์ตั้งค่าเล็ก ๆ ของโมเดลอื่น (ตัว .ckpt โหลดทีหลัง)
-    if f.suffix in (".onnx", ".json", ".yaml"):
+    # .onnx: เฉพาะโมเดลเร็ว (RoFormer ที่แปลงเป็น ONNX ในเครื่องนี้ไม่ใส่ แต่ละเครื่องแปลงเอง)
+    if f.name == "UVR-MDX-NET-Inst_HQ_3.onnx" or (f.suffix in (".json", ".yaml") and not f.name.endswith(".onnx.json")):
         shutil.copy2(f, app / "models" / f.name)
 
 # ---------- 3.5) ส่วนประกอบ: โค้ด (อัปเดตได้ทีละนิด) / ชุดเครื่องมือ (ที่เหลือทั้งหมด) ----------
