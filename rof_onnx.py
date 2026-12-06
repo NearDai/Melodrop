@@ -12,7 +12,7 @@ import os
 
 import numpy as np
 
-from mdx_onnx import _istft, _stft
+from mdx_onnx import _istft, _stft, pipeline
 
 VERSION = 1  # เปลี่ยนเมื่อวิธีแปลงเปลี่ยน (ไฟล์เก่าจะถูกแปลงใหม่)
 
@@ -153,30 +153,43 @@ class RoformerOnnx:
         self.sess = ort.InferenceSession(p, so, providers=providers or ["CPUExecutionProvider"])
         self.providers = self.sess.get_providers()
         self.n_fft, self.hop = meta["n_fft"], meta["hop"]
-        self.window = np.hanning(meta["win"] + 1)[:-1]  # hann แบบ periodic (เหมือน torch.hann_window)
+        self.window = np.hanning(meta["win"] + 1)[:-1].astype(np.float32)  # hann แบบ periodic (เหมือน torch.hann_window)
         self.fi = np.asarray(meta["freq_indices"])
-        self.nb = None if meta["num_bands_per_freq"] is None else np.repeat(np.asarray(meta["num_bands_per_freq"]), 2)
+        self.inv_nb = None  # BS: mask ตรงกับทุกความถี่
+        if meta["num_bands_per_freq"] is not None:  # MelBand: แถบซ้อนกัน ต้องเฉลี่ย mask ของความถี่ที่อยู่หลายแถบ
+            nb = np.repeat(np.asarray(meta["num_bands_per_freq"]), 2)
+            self.inv_nb = (1.0 / np.maximum(nb, 1e-8)).astype(np.float32)
+            # รวม mask ของช่องที่ชี้ความถี่เดียวกัน: เรียงตามความถี่ แล้วบวกเป็นกลุ่ม (เร็วกว่า np.add.at มาก)
+            self.order = np.argsort(self.fi, kind="stable")
+            self.uniq, self.group = np.unique(self.fi[self.order], return_index=True)
         self.chunk = self.hop * (meta["frames"] - 1)
         self.overlap = overlap or meta["overlap"]
         self.dtype = np.float16 if self.sess.get_inputs()[0].type == "tensor(float16)" else np.float32
 
-    def run_chunk(self, part):
-        """part: (2, chunk) -> (2, chunk) ส่วนที่เป็นเป้าหมาย (เช่น เสียงร้อง / เสียงไม่มีก้อง)"""
-        S = _stft(part, self.n_fft, self.hop, self.window)  # (2, f, t)
-        X = S.transpose(1, 0, 2).reshape(-1, S.shape[-1])  # (f s) t
-        x = X[self.fi]
-        feat = np.stack([x.real, x.imag], -1).transpose(1, 0, 2).reshape(1, x.shape[1], -1).astype(self.dtype)
-        m = self.sess.run(None, {"x": feat})[0][0, 0].astype(np.float32)  # stem แรก: (t, F*2)
-        m = m.reshape(m.shape[0], -1, 2)
-        mask = (m[..., 0] + 1j * m[..., 1]).T  # (F, t)
-        if self.nb is None:  # BS: mask ตรงกับทุกความถี่
+    def pack(self, part):
+        """part: (2, chunk) -> (สเปกตรัม (t, f*2), อินพุตของโมเดล (1, t, F*2))"""
+        S = _stft(part, self.n_fft, self.hop, self.window)  # (2, t, f)
+        X = S.transpose(1, 2, 0).reshape(S.shape[1], -1)  # t (f s)
+        x = X[:, self.fi]
+        return X, np.stack([x.real, x.imag], -1).reshape(1, x.shape[0], -1).astype(self.dtype)
+
+    def unpack(self, X, m):
+        """สเปกตรัม + mask จากโมเดล (t, F*2) -> (2, chunk) ส่วนที่เป็นเป้าหมาย (เช่น เสียงร้อง / เสียงไม่มีก้อง)"""
+        m = m.astype(np.float32).reshape(m.shape[0], -1, 2)
+        mask = m[..., 0] + 1j * m[..., 1]  # (t, F)
+        if self.inv_nb is None:
             Y = X * mask
-        else:  # MelBand: แถบซ้อนกัน เฉลี่ย mask ของความถี่ที่อยู่หลายแถบ
-            acc = np.zeros(X.shape, np.complex128)
-            np.add.at(acc, self.fi, mask)
-            Y = X * acc / np.maximum(self.nb, 1e-8)[:, None]
-        Y = Y.reshape(-1, 2, Y.shape[-1]).transpose(1, 0, 2)
-        return _istft(Y, self.n_fft, self.hop, self.window)[:, : part.shape[-1]]
+        else:
+            acc = np.zeros(X.shape, np.complex64)
+            acc[:, self.uniq] = np.add.reduceat(mask[:, self.order], self.group, axis=1)
+            Y = X * acc * self.inv_nb
+        Y = Y.reshape(Y.shape[0], -1, 2).transpose(2, 0, 1)  # (2, t, f)
+        return _istft(Y, self.n_fft, self.hop, self.window)
+
+    def run_chunk(self, part):
+        """part: (2, chunk) -> (2, chunk)"""
+        X, feat = self.pack(part)
+        return self.unpack(X, self.sess.run(None, {"x": feat})[0][0, 0])[:, : part.shape[-1]]
 
     def separate(self, mix, progress=None):
         """mix: (2, n) float32  ->  {target: (n, 2), other: (n, 2)}  (other = เสียงเดิม - target)"""
@@ -197,15 +210,25 @@ class RoformerOnnx:
         win = np.hamming(C).astype(np.float32)  # = scipy hamming (sym) ที่ audio-separator ใช้
         res = np.zeros_like(mix)
         cnt = np.zeros(n, np.float32)
-        for i, s in enumerate(starts):
-            part = mix[:, s:s + C]
-            L = part.shape[-1]
-            if L < C:  # เพลงสั้นกว่าหนึ่งช่วง: เติมเงียบ
-                part = np.pad(part, ((0, 0), (0, C - L)))
-            y = self.run_chunk(part)[:, :L]
-            res[:, s:s + L] += y * win[:L]
+
+        def pre(i):
+            part = mix[:, starts[i]:starts[i] + C]
+            if part.shape[-1] < C:  # เพลงสั้นกว่าหนึ่งช่วง: เติมเงียบ
+                part = np.pad(part, ((0, 0), (0, C - part.shape[-1])))
+            return self.pack(part)
+
+        def run(_i, packed):
+            X, feat = packed
+            return X, self.sess.run(None, {"x": feat})[0][0, 0]  # stem แรก: (t, F*2)
+
+        def post(i, out):
+            s = starts[i]
+            L = min(C, n - s)
+            res[:, s:s + L] += self.unpack(*out)[:, :L] * win[:L]
             cnt[s:s + L] += win[:L]
             if progress:
                 progress((i + 1) / len(starts))
+
+        pipeline(len(starts), pre, run, post)
         res /= np.maximum(cnt, 1e-10)
         return {self.meta["target"]: res.T, self.meta["other"]: (mix - res).T}

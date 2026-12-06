@@ -6,6 +6,7 @@ import os
 import sys
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 # พารามิเตอร์ของ UVR-MDX-NET-Inst_HQ_3 (จาก mdx_model_data.json ของ audio-separator)
 MODELS = {
@@ -15,29 +16,61 @@ HOP = 1024
 
 
 def _stft(x, n_fft, hop, window):
-    """x: (k, n) -> (k, n_fft//2+1, frames) complex  เหมือน torch.stft(center=True, pad_mode='reflect')"""
+    """x: (k, n) -> (k, frames, n_fft//2+1) complex  เหมือน torch.stft(center=True, pad_mode='reflect')
+    คำนวณด้วยชนิดเดียวกับ x (float32 เหมือนโมเดลต้นฉบับ เร็วกว่า float64 ราวเท่าตัว)"""
     pad = n_fft // 2
     x = np.pad(x, ((0, 0), (pad, pad)), mode="reflect")
-    frames = 1 + (x.shape[-1] - n_fft) // hop
-    idx = np.arange(n_fft)[None, :] + hop * np.arange(frames)[:, None]
-    seg = x[:, idx] * window  # (k, frames, n_fft)
-    return np.fft.rfft(seg, axis=-1).transpose(0, 2, 1)
+    seg = sliding_window_view(x, n_fft, axis=-1)[:, ::hop] * window.astype(x.dtype, copy=False)
+    return np.fft.rfft(seg, axis=-1)
+
+
+_WSUM: dict = {}  # 1 / ผลรวมหน้าต่างยกกำลังสอง ของแต่ละ (hop, จำนวนเฟรม, หน้าต่าง) คำนวณครั้งเดียว
 
 
 def _istft(spec, n_fft, hop, window):
-    """spec: (k, n_fft//2+1, frames) -> (k, hop*(frames-1))  เหมือน torch.istft(center=True)"""
-    frames = spec.shape[-1]
-    seg = np.fft.irfft(spec.transpose(0, 2, 1), n=n_fft, axis=-1) * window  # (k, frames, n_fft)
-    length = n_fft + hop * (frames - 1)
-    out = np.zeros((spec.shape[0], length))
-    wsum = np.zeros(length)
-    w2 = window ** 2
-    for t in range(frames):
-        out[:, t * hop:t * hop + n_fft] += seg[:, t]
-        wsum[t * hop:t * hop + n_fft] += w2
-    pad = n_fft // 2
-    out, wsum = out[:, pad:length - pad], wsum[pad:length - pad]
-    return out / np.where(wsum > 1e-11, wsum, 1.0)
+    """spec: (k, frames, n_fft//2+1) -> (k, hop*(frames-1))  เหมือน torch.istft(center=True)"""
+    k, frames = spec.shape[0], spec.shape[1]
+    window = window.astype(np.float32 if spec.dtype == np.complex64 else np.float64, copy=False)
+    seg = np.fft.irfft(spec, n=n_fft, axis=-1) * window  # (k, frames, n_fft)
+    # ซ้อนเฟรมทีละท่อนยาว hop (วน n_fft/hop รอบ แทนการวนทุกเฟรม)
+    r = -(-n_fft // hop)
+    if r * hop != n_fft:
+        seg = np.pad(seg, ((0, 0), (0, 0), (0, r * hop - n_fft)))
+    out = np.zeros((k, frames + r - 1, hop), seg.dtype)
+    for j in range(r):
+        out[:, j:j + frames] += seg[:, :, j * hop:(j + 1) * hop]
+    pad, length = n_fft // 2, n_fft + hop * (frames - 1)
+    key = (hop, frames, window.tobytes())
+    inv = _WSUM.get(key)
+    if inv is None:
+        w2 = np.zeros(r * hop)
+        w2[:n_fft] = window.astype(np.float64) ** 2
+        wsum = np.zeros((frames + r - 1, hop))
+        for j in range(r):
+            wsum[j:j + frames] += w2[j * hop:(j + 1) * hop]
+        wsum = wsum.reshape(-1)[pad:length - pad]
+        inv = _WSUM[key] = (1.0 / np.where(wsum > 1e-11, wsum, 1.0)).astype(window.dtype)
+    return out.reshape(k, -1)[:, pad:length - pad] * inv
+
+
+def pipeline(n, pre, run, post, ahead=2):
+    """ทำงาน n ชิ้นแบบสายพาน: pre(i) เตรียมล่วงหน้าในเธรด > run(i, x) โมเดล ทีละชิ้นในเธรดนี้ > post(i, y) เก็บผลเรียงลำดับในอีกเธรด
+    numpy (FFT) กับตัวรันโมเดลปล่อย GIL ระหว่างคำนวณ ขั้นเตรียม/เก็บผลจึงเดินไปพร้อมกับโมเดลได้ (ไม่ต้องรอกัน)"""
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(1) as pre_pool, ThreadPoolExecutor(1) as post_pool:
+        pres = deque(pre_pool.submit(pre, i) for i in range(min(ahead, n)))
+        posts: deque = deque()
+        for i in range(n):
+            x = pres.popleft().result()
+            if i + ahead < n:
+                pres.append(pre_pool.submit(pre, i + ahead))
+            posts.append(post_pool.submit(post, i, run(i, x)))
+            while len(posts) > ahead:  # เก็บผลไม่ทัน: รอ ไม่ให้ผลค้างกองในหน่วยความจำ
+                posts.popleft().result()
+        for f in posts:
+            f.result()
 
 
 class OVSession:
@@ -86,20 +119,28 @@ class MDXOnnx:
             self.sess = ort.InferenceSession(model_path, sess_options=opts,
                                              providers=providers or ["CPUExecutionProvider"])
         self.providers = self.sess.get_providers()
-        self.window = np.hanning(self.n_fft + 1)[:-1]  # hann แบบ periodic (เหมือน torch.hann_window)
+        self.window = np.hanning(self.n_fft + 1)[:-1].astype(np.float32)  # hann แบบ periodic (เหมือน torch.hann_window)
         self.trim = self.n_fft // 2
         self.chunk = HOP * (self.dim_t - 1)
 
+    def pack(self, part):
+        """part: (2, chunk) -> อินพุตของโมเดล (1, 4, dim_f, T)"""
+        spec = _stft(part, self.n_fft, HOP, self.window)[:, :, : self.dim_f]  # (2, T, dim_f)
+        x = np.empty((1, 4, self.dim_f, spec.shape[1]), np.float32)
+        x[0, 0], x[0, 1], x[0, 2], x[0, 3] = spec[0].real.T, spec[0].imag.T, spec[1].real.T, spec[1].imag.T
+        x[:, :, :3, :] = 0
+        return x
+
+    def unpack(self, y):
+        """ผลของโมเดล (4, dim_f, T) -> (2, chunk)"""
+        full = np.zeros((2, y.shape[-1], self.n_fft // 2 + 1), np.complex64)
+        full.real[0, :, : self.dim_f], full.imag[0, :, : self.dim_f] = y[0].T, y[1].T
+        full.real[1, :, : self.dim_f], full.imag[1, :, : self.dim_f] = y[2].T, y[3].T
+        return _istft(full, self.n_fft, HOP, self.window)
+
     def run_model(self, part):
         """part: (2, chunk) -> (2, chunk)"""
-        spec = _stft(part, self.n_fft, HOP, self.window)[:, : self.dim_f]  # (2, dim_f, T)
-        x = np.stack([spec[0].real, spec[0].imag, spec[1].real, spec[1].imag])[None].astype(np.float32)
-        x[:, :, :3, :] = 0
-        y = self.sess.run(None, {"input": x})[0][0]  # (4, dim_f, T)
-        full = np.zeros((2, self.n_fft // 2 + 1, y.shape[-1]), dtype=np.complex128)
-        full[0, : self.dim_f] = y[0] + 1j * y[1]
-        full[1, : self.dim_f] = y[2] + 1j * y[3]
-        return _istft(full, self.n_fft, HOP, self.window)
+        return self.unpack(self.sess.run(None, {"input": self.pack(part)})[0][0])
 
     def demix(self, mix, progress=None):
         chunk, trim = self.chunk, self.trim
@@ -110,19 +151,24 @@ class MDXOnnx:
         result = np.zeros((2, mixture.shape[-1]), np.float32)
         divider = np.zeros((2, mixture.shape[-1]), np.float32)
         starts = list(range(0, mixture.shape[-1], step))
-        for n, i in enumerate(starts):
+
+        def pre(n):
+            part = mixture[:, starts[n]:starts[n] + chunk]
+            if part.shape[-1] < chunk:
+                part = np.concatenate((part, np.zeros((2, chunk - part.shape[-1]), np.float32)), -1)
+            return self.pack(part)
+
+        def post(n, y):
+            i = starts[n]
             end = min(i + chunk, mixture.shape[-1])
             actual = end - i
-            win = np.tile(np.hanning(actual)[None], (2, 1)) if self.overlap else np.ones((2, actual))
-            part = mixture[:, i:end]
-            if actual < chunk:
-                part = np.concatenate((part, np.zeros((2, chunk - actual), np.float32)), -1)
-            out = self.run_model(part)
-            out[:, :actual] *= win
+            win = np.hanning(actual).astype(np.float32) if self.overlap else np.ones(actual, np.float32)
+            result[:, i:end] += self.unpack(y)[:, :actual] * win
             divider[:, i:end] += win
-            result[:, i:end] += out[:, :actual]
             if progress:
                 progress((n + 1) / len(starts))
+
+        pipeline(len(starts), pre, lambda _n, x: self.sess.run(None, {"input": x})[0][0], post)
         out = np.divide(result, divider, out=np.zeros_like(result), where=divider > 0)
         return out[:, trim:-trim][:, : mix.shape[-1]]
 

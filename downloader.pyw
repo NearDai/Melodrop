@@ -22,10 +22,79 @@ from pathlib import Path
 from importlib.util import find_spec
 from tkinter import filedialog, messagebox
 
+
+
+class Later:
+    """เรียก fn ในเธรดเบื้องหลังทันที (ระหว่างที่โปรแกรมยังโหลดส่วนอื่นอยู่)  get() = รอผล"""
+
+    def __init__(self, fn):
+        self.out = None
+        self.th = threading.Thread(target=lambda: setattr(self, "out", fn()), daemon=True)
+        self.th.start()
+
+    def get(self):
+        self.th.join()
+        return self.out
+
+
+class LazyModule:
+    """โมดูลที่โหลดนาน (yt-dlp ราว 0.3 วินาที): โหลดในเธรดเบื้องหลังตั้งแต่เปิดโปรแกรม หน้าต่างขึ้นได้เลยไม่ต้องรอ
+    ใช้เหมือนโมดูลปกติ (ถ้ายังโหลดไม่เสร็จจะรอตรงที่ใช้ครั้งแรก)"""
+
+    def __init__(self, name: str):
+        self._name = name
+        threading.Thread(target=self._load, daemon=True).start()
+
+    def _load(self):
+        import importlib
+
+        return importlib.import_module(self._name)
+
+    def __getattr__(self, attr):
+        return getattr(self._load(), attr)
+
+
+def find_gpu() -> str:
+    """ชื่อการ์ดจอที่ DirectML ใช้ได้ (ทุกยี่ห้อ) ไม่มีคืนข้อความว่าง"""
+    if os.name != "nt":
+        return ""
+    try:
+        r = subprocess.run(["pnputil", "/enum-devices", "/class", "Display"], capture_output=True, timeout=5,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        out = r.stdout.decode("utf-8", "replace") + r.stdout.decode("mbcs", "replace")
+        for line in out.splitlines():
+            val = line.split(":", 1)[-1].strip()
+            if re.search(r"NVIDIA|AMD|Radeon|Intel|Arc|Qualcomm|Adreno", val) and "Basic" not in val:
+                return val
+    except Exception:
+        pass
+    return ""
+
+
+def find_npu() -> str:
+    """ชื่อ NPU ของ Intel ในเครื่อง (เช่น "Intel(R) AI Boost") ไม่มีคืนข้อความว่าง"""
+    if os.name != "nt":
+        return ""
+    try:
+        r = subprocess.run(["pnputil", "/enum-devices", "/class", "ComputeAccelerator"], capture_output=True,
+                           timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
+        out = r.stdout.decode("utf-8", "replace") + r.stdout.decode("mbcs", "replace")
+        m = re.search(r"(Intel\(R\) AI Boost|Intel[^\r\n]*NPU[^\r\n]*)", out)
+        return m[1].strip() if m else ""
+    except Exception:
+        return ""
+
+
+# ถามเครื่องว่ามีการ์ดจอ/NPU อะไร (เรียกโปรแกรมของ Windows ราว 0.1 วินาที): เริ่มถามเลย เดินไปพร้อมกับการโหลดไลบรารีด้านล่าง
+GPU_NAME, NPU_NAME = Later(find_gpu), Later(find_npu)
+
 try:
     import customtkinter as ctk
-    import yt_dlp
     from PIL import Image
+
+    if not find_spec("yt_dlp"):
+        raise ImportError(name="yt_dlp")
+    yt_dlp = LazyModule("yt_dlp")
 except ImportError as e:
     from tkinter import messagebox
 
@@ -149,7 +218,7 @@ EN = {
     "อ่านเวลาไม่ออก พิมพ์แบบ 1:30 หรือ 1:02:30": "Can't read that time. Type it like 1:30 or 1:02:30",
     "แบบไฟล์": "Format",
     "วิดีโอ MP4": "Video MP4",
-    "เสียง MP3": "Audio MP3",
+    "วิดีโอ": "Video",
     "แยกเสียงร้อง": "Separate vocals",
     "โมเดล AI ที่ใช้แยก": "AI model",
     "ประมวลผลด้วย": "Run on",
@@ -159,9 +228,22 @@ EN = {
     "แยกเสียงด้วย CPU: ช้ากว่าการ์ดจอหลายเท่า":
         "Separating on the CPU: several times slower",
     "ไม่มีตัวเลือกในหมวดนี้": "No options in this category",
-    "เปลี่ยนไฟล์…": "Change file…",
+    "เพิ่มไฟล์…": "Add files…",
     "เลือกไฟล์แล้ว กดแยกเสียงได้เลย": "File chosen. Press Separate",
-    "แยกทีละไฟล์: เลือก {name} ไว้แล้ว (ไฟล์อื่นลากมาใหม่ทีหลัง)": "One file at a time: {name} is chosen (drop the others later)",
+    # คิวแยกเสียงหลายไฟล์
+    "{n} ไฟล์ในคิว": "{n} files in the queue",
+    "เลือกไว้ {n} ไฟล์ กดแยกเสียงเพื่อแยกต่อคิว แล้วบันทึกผลให้เลย":
+        "{n} files chosen. Press Separate to process them one after another and save the results",
+    "แยกเสียง {n} ไฟล์": "Separate {n} files",
+    "บันทึกเป็น": "Save as",
+    "ที่ {path}": "in {path}",
+    "กำลังแยก…": "Separating…",
+    "✔ เสร็จ": "✔ Done",
+    "✘ ไม่สำเร็จ": "✘ Failed",
+    "ไฟล์ {i}/{n} · ": "File {i}/{n} · ",
+    "แยกเสียงเสร็จ {k} จาก {n} ไฟล์ · ✘ {err}": "Separated {k} of {n} files · ✘ {err}",
+    "หยุดแล้ว (เสร็จ {k} จาก {n} ไฟล์)": "Stopped ({k} of {n} files done)",
+    "✔ แยกเสียงเสร็จ {n} ไฟล์ บันทึกไว้ที่ {path}": "✔ Separated {n} files. Saved in {path}",
     "เลือกแบบไฟล์ แล้วกดดาวน์โหลด": "Choose a format, then press Download",
     "เลือกโมเดล แล้วกดแยกเสียง": "Choose a model, then press Separate",
     "ลากไฟล์เพลง/คลิปมาวาง หรือกดเลือกไฟล์ เพื่อแยกเสียงร้อง":
@@ -175,7 +257,9 @@ EN = {
     "แนะนำ": "Recommended",
     "ไฟล์เล็ก": "Small file",
     "เสียงต้นฉบับ ไม่แปลง (เร็วสุด)": "Original audio, not converted (fastest)",
-    "MP4 · คลิปที่เลือก": "MP4 · selected videos",
+    "ไม่บีบอัด เสียงไม่เสียคุณภาพเพิ่ม (ไฟล์ใหญ่)": "Uncompressed, no extra quality loss (large file)",
+    "แปลงจากเสียงต้นฉบับ": "Converted from the original audio",
+    "  (ต้องแปลงไฟล์ ใช้เวลานาน)": "  (needs converting, takes a while)",
     "คลิปที่เลือก": "Selected videos",
     "แม่นยำ": "Accurate",
     "เร็ว": "Fast",
@@ -204,7 +288,7 @@ EN = {
     "หาไฟล์เสียงที่โหลดมาไม่เจอ": "Couldn't find the downloaded audio",
     "หยุดแล้ว": "Stopped",
     "โหลดเสร็จบางส่วน มีบางคลิปที่โหลดไม่ได้": "Partly done: some videos couldn't be downloaded",
-    "✔ ดาวน์โหลดเสร็จแล้ว กด “เปิด” เพื่อดูไฟล์": "✔ Download complete. Press “Open” to see the files",
+    "✔ ดาวน์โหลดเสร็จแล้ว": "✔ Download complete",
     "✘ ไม่สำเร็จ: ": "✘ Failed: ",
     "⚠ ไม่พบ ffmpeg: แปลง MP3 และรวมไฟล์ความชัดสูงจะทำไม่ได้ ให้รัน setup.bat":
         "⚠ ffmpeg not found: MP3 conversion and high-resolution merging won't work. Run setup.bat",
@@ -357,6 +441,13 @@ EN = {
     "ประมาณ {s}": "About {s}",
     "ช่วงที่เลือก: ทั้งเพลง ({c})": "Selection: whole song ({c})",
     "ช่วงที่เลือก {a} – {b}  ({c})": "Selection {a} – {b}  ({c})",
+    # ปรับคีย์ / ความเร็ว
+    "คีย์": "Key",
+    "ความเร็ว": "Speed",
+    "คืนค่าเดิม": "Reset",
+    "กำลังปรับเสียง…": "Adjusting…",
+    "ความยาวใหม่ {t}": "New length {t}",
+    "ปรับเสียงไม่ได้": "Couldn't adjust the audio",
     # ไฟล์ของฉัน
     "รีเฟรช": "Refresh",
     "ยังไม่มีไฟล์ในโฟลเดอร์นี้": "No files in this folder yet",
@@ -503,9 +594,40 @@ def res_label(h: int) -> tuple[str, str]:
 
 
 # ---------- สร้างรายการแบบไฟล์จากข้อมูลวิดีโอ ----------
-def options_for_video(info: dict) -> tuple[list, list]:
+VIDEO_EXTS = ("mp4", "mkv", "webm")  # นามสกุลไฟล์ให้เลือกใต้ปุ่ม วิดีโอ/เสียง (ตัวแรก = ค่าเริ่มต้น)
+AUDIO_EXTS = ("mp3", "m4a", "ogg", "wav")
+AUDIO_KBPS = (("320", "คุณภาพสูงสุด"), ("192", "แนะนำ"), ("128", "ไฟล์เล็ก"))
+
+
+def audio_options(aext: str, dur: float = 0, best_a: dict | None = None, note: str = "") -> list:
+    """ตัวเลือกของแท็บเสียงตามนามสกุลที่เลือก  note = คำอธิบายแทน (เพลย์ลิสต์: "คลิปที่เลือก")"""
+    name = aext.upper()
+    if aext in ("mp3", "ogg"):  # บีบอัด: เลือกบิตเรต
+        out = []
+        for kbps, tip in AUDIO_KBPS:
+            size = dur * int(kbps) * 1000 / 8 if dur else 0
+            out.append({"kind": "audio", "codec": "vorbis" if aext == "ogg" else "mp3", "main": name,
+                        "tag": f"{kbps} kbps", "detail": note or T(tip), "bytes": size,
+                        "size": "~ " + human_size(size) if size else "", "bitrate": kbps})
+        return out
+    if aext == "wav":
+        size = dur * 176400 if dur else 0  # 44.1 kHz 16 บิต สเตอริโอ
+        return [{"kind": "audio", "codec": "wav", "main": name, "tag": "", "bytes": size,
+                 "detail": note or T("ไม่บีบอัด เสียงไม่เสียคุณภาพเพิ่ม (ไฟล์ใหญ่)"),
+                 "size": "~ " + human_size(size) if size else ""}]
+    # m4a: เสียงต้นฉบับของ YouTube เป็น m4a อยู่แล้ว ไม่ต้องแปลง
+    raw = bool(best_a) and best_a.get("ext") == "m4a"
+    o = {"kind": "audio", "codec": "m4a", "main": name, "tag": f"{int(best_a.get('abr') or 0)} kbps" if raw else "",
+         "detail": note or (T("เสียงต้นฉบับ ไม่แปลง (เร็วสุด)") if raw else T("แปลงจากเสียงต้นฉบับ")),
+         "size": human_size(fsize(best_a)) if raw else "", "bytes": fsize(best_a) if raw else 0,
+         "format": f"{best_a['format_id']}/ba[ext=m4a]/ba/b" if raw else "ba[ext=m4a]/ba/b"}
+    return [o]
+
+
+def options_for_video(info: dict, vext: str = "mp4", aext: str = "mp3") -> tuple[list, list]:
     fmts = info.get("formats") or []
     dur = info.get("duration") or 0
+    web = vext == "webm"  # webm ใส่ได้แค่ VP9/AV1 + Opus: เลือกไฟล์ชุดนั้นก่อน จะได้ไม่ต้องแปลง
 
     # เสียง: สเตอริโอธรรมดา (ไม่เอา 5.1 / ac-3 / iamf) ไม่เอาแบบ DRC
     audios = [
@@ -520,15 +642,17 @@ def options_for_video(info: dict) -> tuple[list, list]:
         return (f.get("language_preference") or 0, "drc" not in note, f.get("protocol") == "https", f.get("abr") or 0)
 
     m4a = [f for f in audios if (f.get("acodec") or "").startswith("mp4a")]
-    best_a = max(m4a or audios, key=a_key) if audios else None
+    best_m4a = max(m4a or audios, key=a_key) if audios else None
+    best_a = max([f for f in audios if f.get("ext") == "webm"] or audios, key=a_key) if web and audios else best_m4a
 
     by_h: dict[int, dict] = {}
     for f in fmts:
         h = f.get("height")
         if not h or f.get("vcodec") in (None, "none"):
             continue
-        # ไฟล์ตรง (https) ก่อนสตรีม m3u8 > fps สูง > H.264 > บิตเรตสูง
-        key = (f.get("protocol") == "https", f.get("fps") or 0, codec_name(f.get("vcodec")) == "H.264", f.get("tbr") or 0)
+        # (webm: ไฟล์ webm ก่อน) > ไฟล์ตรง (https) ก่อนสตรีม m3u8 > fps สูง > H.264 > บิตเรตสูง
+        key = (web and f.get("ext") == "webm", f.get("protocol") == "https", f.get("fps") or 0,
+               codec_name(f.get("vcodec")) == "H.264", f.get("tbr") or 0)
         cur = by_h.get(h)
         if cur is None or key > cur[0]:
             by_h[h] = (key, f)
@@ -542,29 +666,17 @@ def options_for_video(info: dict) -> tuple[list, list]:
         main, tag = res_label(h)
         fps = int(f.get("fps") or 0)
         codec = codec_name(f.get("vcodec"))
-        detail = f"MP4 · {codec}" + (f" · {fps}fps" if fps > 30 else "")
-        if codec in ("AV1", "VP9", "H.265"):
+        detail = f"{vext.upper()} · {codec}" + (f" · {fps}fps" if fps > 30 else "")
+        if web and f.get("ext") != "webm":
+            detail += T("  (ต้องแปลงไฟล์ ใช้เวลานาน)")
+        elif not web and codec in ("AV1", "VP9", "H.265"):
             detail += T("  (เครื่องเก่าอาจเปิดไม่ได้)")
         video.append({
-            "kind": "video", "main": main, "tag": tag, "detail": detail, "bytes": size,
+            "kind": "video", "main": main, "tag": tag, "detail": detail, "bytes": size, "ext": vext,
             "size": ("~ " if not f.get("filesize") else "") + human_size(size) if size else "",
             "format": f"{fid}/bv*[height<={h}]+ba/b[height<={h}]/b",
         })
-
-    audio = []
-    for kbps, note in (("320", T("คุณภาพสูงสุด")), ("192", T("แนะนำ")), ("128", T("ไฟล์เล็ก"))):
-        size = dur * int(kbps) * 1000 / 8 if dur else 0
-        audio.append({
-            "kind": "mp3", "main": "MP3", "tag": f"{kbps} kbps", "detail": note, "bytes": size,
-            "size": "~ " + human_size(size) if size else "", "bitrate": kbps,
-        })
-    if best_a:
-        audio.append({
-            "kind": "m4a", "main": best_a.get("ext", "m4a").upper(), "tag": f"{int(best_a.get('abr') or 0)} kbps",
-            "detail": T("เสียงต้นฉบับ ไม่แปลง (เร็วสุด)"), "size": human_size(fsize(best_a)), "bytes": fsize(best_a),
-            "format": f"{best_a['format_id']}/bestaudio",
-        })
-    return video, audio
+    return video, audio_options(aext, dur, best_m4a)
 
 
 # แยกเสียงร้อง/ดนตรี: โมเดลของ audio-separator (ดาวน์โหลดอัตโนมัติครั้งแรกไว้ใน models/)
@@ -607,37 +719,6 @@ NPU_DROP = ("openvino_intel_gpu_plugin.dll", "openvino_tensorflow_frontend.dll",
             "openvino_c.dll", "cache.json")
 
 
-def find_gpu() -> str:
-    """ชื่อการ์ดจอที่ DirectML ใช้ได้ (ทุกยี่ห้อ) ไม่มีคืนข้อความว่าง"""
-    if os.name != "nt":
-        return ""
-    try:
-        r = subprocess.run(["pnputil", "/enum-devices", "/class", "Display"], capture_output=True, timeout=5,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
-        out = r.stdout.decode("utf-8", "replace") + r.stdout.decode("mbcs", "replace")
-        for line in out.splitlines():
-            val = line.split(":", 1)[-1].strip()
-            if re.search(r"NVIDIA|AMD|Radeon|Intel|Arc|Qualcomm|Adreno", val) and "Basic" not in val:
-                return val
-    except Exception:
-        pass
-    return ""
-
-
-def find_npu() -> str:
-    """ชื่อ NPU ของ Intel ในเครื่อง (เช่น "Intel(R) AI Boost") ไม่มีคืนข้อความว่าง"""
-    if os.name != "nt":
-        return ""
-    try:
-        r = subprocess.run(["pnputil", "/enum-devices", "/class", "ComputeAccelerator"], capture_output=True,
-                           timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
-        out = r.stdout.decode("utf-8", "replace") + r.stdout.decode("mbcs", "replace")
-        m = re.search(r"(Intel\(R\) AI Boost|Intel[^\r\n]*NPU[^\r\n]*)", out)
-        return m[1].strip() if m else ""
-    except Exception:
-        return ""
-
-
 def mb_text(mb: float) -> str:
     return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
 MODEL_DIR = APP_DIR / "models"
@@ -676,19 +757,16 @@ def safe_name(text: str, limit: int = 90) -> str:
     return re.sub(r"\s+", " ", text)[:limit] or T("เสียง")
 
 
-def options_for_playlist(count: int) -> tuple[list, list]:
+def options_for_playlist(count: int, vext: str = "mp4", aext: str = "mp3") -> tuple[list, list]:
     video = []
     for h in (None, 1080, 720, 480, 360):
         main, tag = (T("ดีที่สุด"), "") if h is None else res_label(h)
         cap = f"[height<={h}]" if h else ""
         video.append({
-            "kind": "video", "main": main, "tag": tag, "detail": T("MP4 · คลิปที่เลือก"),
-            "size": "", "format": f"bv*{cap}+ba/b{cap}/b",
+            "kind": "video", "main": main, "tag": tag, "detail": f"{vext.upper()} · " + T("คลิปที่เลือก"),
+            "size": "", "format": f"bv*{cap}+ba/b{cap}/b", "ext": vext,
         })
-    audio = [{
-        "kind": "mp3", "main": "MP3", "tag": f"{k} kbps", "detail": T("คลิปที่เลือก"), "size": "", "bitrate": k,
-    } for k in ("320", "192", "128")]
-    return video, audio
+    return video, audio_options(aext, note=T("คลิปที่เลือก"))
 
 
 # ---------- ข้อความแบบเบา ----------
@@ -997,15 +1075,80 @@ class OptionRow(tk.Frame):
 
 
 # ---------- หน้าต่างฟังผลการแยกเสียง ----------
-def load_pcm(ffmpeg: str, path: str, sr: int = 44100):
-    """ถอดเสียงเป็นสเตอริโอ 16 บิต (n, 2) ไว้เล่นพร้อมกันหลายแทร็ก"""
+def load_pcm(ffmpeg: str, path: str, sr: int = 44100, af: str = ""):
+    """ถอดเสียงเป็นสเตอริโอ 16 บิต (n, 2) ไว้เล่นพร้อมกันหลายแทร็ก  af = ตัวกรอง ffmpeg (ปรับคีย์/ความเร็ว)"""
     import numpy as np
 
+    if not af:  # ผลแยกเป็น WAV 16 บิต 44.1 kHz อยู่แล้ว: อ่านตรง ๆ ไม่ต้องเปิด ffmpeg
+        try:
+            import soundfile as sf
+
+            with sf.SoundFile(path) as f:
+                if f.samplerate == sr and f.channels == 2 and f.subtype == "PCM_16":
+                    return f.read(dtype="int16")
+        except Exception:
+            pass
     no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    r = subprocess.run([ffmpeg, "-v", "quiet", "-i", path, "-ac", "2", "-ar", str(sr), "-f", "s16le", "-"],
-                       capture_output=True, creationflags=no_win)
+    r = subprocess.run([ffmpeg, "-v", "quiet", "-i", path] + (["-af", af] if af else [])
+                       + ["-ac", "2", "-ar", str(sr), "-f", "s16le", "-"], capture_output=True, creationflags=no_win)
     a = np.frombuffer(r.stdout, dtype=np.int16)
     return a[: a.size // 2 * 2].reshape(-1, 2)
+
+
+def load_pcms(ffmpeg: str, files: dict, afs: dict | None = None) -> dict:
+    """ถอดเสียงทุกส่วนพร้อมกัน (ส่วนละเธรด)  afs = ตัวกรองของแต่ละส่วน"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max(len(files), 1)) as ex:
+        return dict(zip(files, ex.map(lambda k: load_pcm(ffmpeg, files[k], af=(afs or {}).get(k, "")), list(files))))
+
+
+# ---------- ปรับคีย์ / ความเร็วเพลง (หน้าต่างผลการแยกเสียง) ----------
+SEMI_MAX = 12  # ครึ่งเสียง ขึ้น/ลงได้ไม่เกิน 1 ช่วงคู่แปด
+TEMPO_MIN, TEMPO_MAX, TEMPO_STEP = 50, 150, 5  # เปอร์เซ็นต์
+_RUBBER: dict = {}
+
+
+def has_rubberband(ffmpeg: str) -> bool:
+    """ffmpeg ตัวนี้มีตัวปรับคีย์คุณภาพสูง (rubberband) ไหม (ถามครั้งเดียว)"""
+    if ffmpeg not in _RUBBER:
+        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        try:
+            r = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True, timeout=15,
+                               creationflags=no_win)
+            _RUBBER[ffmpeg] = b" rubberband " in r.stdout
+        except Exception:
+            _RUBBER[ffmpeg] = False
+    return _RUBBER[ffmpeg]
+
+
+def tune_filter(semi: int, tempo: float, rubber: bool = False, sr: int = 44100) -> str:
+    """ตัวกรอง ffmpeg ปรับคีย์ semi ครึ่งเสียง และความเร็ว tempo เท่า (1.0 = เดิม)  ไม่ได้ปรับ = ข้อความว่าง
+    rubber=True ใช้ rubberband: เสียงดีกว่าแต่ช้ากว่าราว 25 เท่า (ใช้ตอนบันทึก)  False ใช้ตัวกรองพื้นฐาน เร็ว (ใช้ตอนฟัง)"""
+    if not semi and abs(tempo - 1) < 1e-6:
+        return ""
+    ratio = 2 ** (semi / 12)
+    if rubber:
+        return f"rubberband=pitch={ratio:.6f}:tempo={tempo:.4f}:pitchq=quality"
+    parts, t = [], tempo
+    if semi:  # เล่นเร็ว/ช้าลงให้คีย์เปลี่ยน (ความเร็วเปลี่ยนตาม) แล้วใช้ atempo ดึงความเร็วกลับ
+        parts += [f"aresample={sr}", f"asetrate={sr * ratio:.2f}", f"aresample={sr}"]
+        t = tempo / ratio
+    while t > 2.0:  # atempo รับได้ครั้งละ 0.5-2 เท่า
+        parts.append("atempo=2.0")
+        t /= 2.0
+    while t < 0.5:
+        parts.append("atempo=0.5")
+        t /= 0.5
+    if abs(t - 1) > 1e-6:
+        parts.append(f"atempo={t:.6f}")
+    return ",".join(parts)
+
+
+def tune_label(semi: int, tempo: int) -> str:
+    """ที่ปรับไว้แบบสั้น ๆ ไว้ใส่ชื่อไฟล์ เช่น "คีย์+2 110%"  ไม่ได้ปรับ = ข้อความว่าง"""
+    parts = ([T("คีย์") + f"{semi:+d}"] if semi else []) + ([f"{tempo}%"] if tempo != 100 else [])
+    return " ".join(parts)
 
 
 def pcm_peaks(a, n: int = 1600):
@@ -1422,6 +1565,11 @@ class Player(ctk.CTkToplevel):
         self.unmuted = app.volume or 40
         self.playing, self.base_pos, self.t0 = False, 0.0, 0.0
         self.saved, self.saving = False, None
+        # ปรับคีย์/ความเร็ว: semi = ครึ่งเสียง, tempo = เปอร์เซ็นต์ (ที่ตั้งไว้)  rate = ความเร็วของเสียงที่โหลดอยู่ตอนนี้
+        # เวลาทุกอย่างในหน้าต่างนี้ (ตำแหน่งเล่น กรอบเลือกช่วง) ยังเป็นเวลาของเพลงเดิม
+        self.semi, self.tempo, self.rate = 0, 100, 1.0
+        self.tune_gen, self.tune_job, self.tuning = 0, None, False
+        self.tune_out: queue.Queue = queue.Queue()
 
         self.folder = app.sep_folder
         self.chip_on: dict = {}
@@ -1604,6 +1752,25 @@ class Player(ctk.CTkToplevel):
                                bg_color=CARD, command=lambda lv=lv: self.preset(lv))
             ch.pack(side="left", padx=(0, S(6)))
             self.chips.append((ch, lv))
+        # คีย์ / ความเร็ว: ปุ่ม − ค่า + ของแต่ละอย่าง
+        Rule(c2, LINE).pack(fill="x", pady=S(12))
+        tune = Box(c2, bg=CARD)
+        tune.pack(fill="x")
+        step = dict(width=30, height=30, corner_radius=15, font=F(15, "bold"), border_width=1, border_color=LINE2,
+                    fg_color=CARD, hover_color=CARD_SEL, text_color=TEXT, bg_color=CARD)
+        self.tune_val = {}
+        for i, (key, label, d) in enumerate((("semi", "คีย์", 1), ("tempo", "ความเร็ว", TEMPO_STEP))):
+            L(tune, T(label), 12, bg=CARD).pack(side="left", padx=(S(22) if i else 0, S(10)))
+            ctk.CTkButton(tune, text="−", command=lambda k=key, d=d: self.step_tune(k, -d), **step).pack(side="left")
+            self.tune_val[key] = L(tune, "", 15, "bold", color=TEXT, bg=CARD, width=5)
+            self.tune_val[key].pack(side="left")
+            ctk.CTkButton(tune, text="+", command=lambda k=key, d=d: self.step_tune(k, d), **step).pack(side="left")
+        self.tune_reset = ctk.CTkButton(tune, text=T("คืนค่าเดิม"), width=10, height=26, corner_radius=13, font=F(11),
+                                        fg_color=LINE, hover_color=LINE2, text_color=TEXT, bg_color=CARD,
+                                        command=lambda: self.set_tune(0, 100))
+        self.tune_msg = L(tune, "", 11, bg=CARD, anchor="e")
+        self.tune_msg.pack(side="right")
+        self.paint_tune()
 
         # ===== การ์ด 3: บันทึก =====
         hd, c3 = self.card(body, T("บันทึก"))
@@ -1843,6 +2010,80 @@ class Player(ctk.CTkToplevel):
             self.unmuted = self.mvol
         self.set_master(0 if self.mvol else self.unmuted)
 
+    # ----- คีย์ / ความเร็ว -----
+    def step_tune(self, key: str, d: int):
+        self.set_tune(self.semi + (d if key == "semi" else 0), self.tempo + (d if key == "tempo" else 0))
+
+    def set_tune(self, semi: int, tempo: int):
+        semi = min(max(semi, -SEMI_MAX), SEMI_MAX)
+        tempo = min(max(tempo, TEMPO_MIN), TEMPO_MAX)
+        if (semi, tempo) == (self.semi, self.tempo):
+            return
+        self.semi, self.tempo = semi, tempo
+        self.tuning = True
+        self.paint_tune()
+        if self.tune_job:  # กดรัว ๆ: รอให้หยุดกดก่อน ค่อยแปลงเสียงครั้งเดียว
+            self.after_cancel(self.tune_job)
+        self.tune_job = self.after(350, self.start_tune)
+
+    def paint_tune(self):
+        self.tune_val["semi"].configure(text=f"{self.semi:+d}" if self.semi else "0")
+        self.tune_val["tempo"].configure(text=f"{self.tempo}%")
+        plain = not self.semi and self.tempo == 100
+        if plain and self.tune_reset.winfo_manager():
+            self.tune_reset.pack_forget()
+        elif not plain and not self.tune_reset.winfo_manager():
+            self.tune_reset.pack(side="left", padx=(S(14), 0))
+        if self.tuning:
+            self.tune_msg.configure(text=T("กำลังปรับเสียง…"), fg=ACCENT)
+        elif self.tempo != 100:
+            self.tune_msg.configure(text=T("ความยาวใหม่ {t}", t=clock(self.total * 100 / self.tempo)), fg=MUTED)
+        else:
+            self.tune_msg.configure(text="")
+
+    def start_tune(self):
+        """แปลงเสียงทุกส่วนตามคีย์/ความเร็วที่ตั้งไว้ในเธรดเบื้องหลัง (ระหว่างนั้นยังฟังเสียงชุดเดิมได้) เสร็จแล้ว tick มารับ"""
+        self.tune_job = None
+        self.tune_gen += 1
+        gen, tempo = self.tune_gen, self.tempo / 100
+        af = tune_filter(self.semi, tempo)
+
+        def work():
+            try:
+                out = load_pcms(self.app.ffmpeg or "ffmpeg", self.files, {k: af for k in self.files})
+                if not all(len(a) for a in out.values()):
+                    out = None
+            except Exception:
+                out = None
+            self.tune_out.put((gen, out, tempo))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def take_tune(self):
+        """รับเสียงที่แปลงเสร็จ: เปลี่ยนชุดเสียงที่เล่น แล้วเล่นต่อจากตำแหน่งเดิม"""
+        while True:
+            try:
+                gen, out, tempo = self.tune_out.get_nowait()
+            except queue.Empty:
+                return
+            if gen != self.tune_gen:  # มีการปรับใหม่หลังจากนั้น: รอชุดล่าสุด
+                continue
+            self.tuning = False
+            self.paint_tune()
+            if out is None:
+                self.tune_msg.configure(text=T("ปรับเสียงไม่ได้"), fg=BAD)
+                continue
+            was, pos = self.playing, self.position()
+            if was:
+                self.stop()
+            self.pcm, self.rate = out, tempo
+            if was:
+                try:
+                    self.start(pos)
+                except Exception as e:
+                    self.time_lbl.configure(text=T("เล่นไม่ได้: {e}", e=e), fg=BAD)
+                self.draw_play()
+
     def draw_speaker(self, v: int):
         c, k = self.spk, SCALE
         c.delete("all")
@@ -1936,7 +2177,7 @@ class Player(ctk.CTkToplevel):
     def position(self) -> float:
         if not self.playing:
             return self.base_pos
-        return self.base_pos + time.monotonic() - self.t0
+        return self.base_pos + (time.monotonic() - self.t0) * self.rate
 
     def start(self, at: float):
         import numpy as np
@@ -1944,8 +2185,9 @@ class Player(ctk.CTkToplevel):
         for ch in self.chans.values():
             ch.stop()
         at = min(max(at, 0.0), self.total - 0.05)
-        i = int(at * self.SR)
-        sounds = {k: self.pg.sndarray.make_sound(np.ascontiguousarray(self.pcm[k][i:])) for k in self.KEYS}
+        i = int(at / self.rate * self.SR)  # เสียงที่ปรับความเร็วแล้วยาวไม่เท่าเดิม
+        sounds = {k: self.pg.sndarray.make_sound(np.ascontiguousarray(self.pcm[k][min(i, len(self.pcm[k]) - 1):]))
+                  for k in self.KEYS}
         self.apply_volumes()
         for k in self.KEYS:
             self.chans[k].play(sounds[k])
@@ -1988,6 +2230,7 @@ class Player(ctk.CTkToplevel):
     def tick(self, once: bool = False):
         if not self.winfo_exists():
             return
+        self.take_tune()
         pos = self.position()
         if self.playing and (pos >= self.sel[1] or not any(ch.get_busy() for ch in self.chans.values())):
             self.stop()  # เล่นถึงขอบขวาของกรอบ: หยุด แล้วกลับไปขอบซ้าย
@@ -2017,11 +2260,11 @@ class Player(ctk.CTkToplevel):
         self.msg.configure(text=T("กำลังบันทึก…"), fg=MUTED)
         self.result: tuple = ()
         cut = None if self.full_sel() else self.sel
-        self.saving = threading.Thread(target=self.save_worker, args=(picks, gains, self.levels_text(True), cut),
-                                       daemon=True)
+        self.saving = threading.Thread(target=self.save_worker, daemon=True,
+                                       args=(picks, gains, self.levels_text(True), cut, self.semi, self.tempo))
         self.saving.start()
 
-    def save_worker(self, picks, gains, mix_name, cut=None):
+    def save_worker(self, picks, gains, mix_name, cut=None, semi=0, tempo=100):
         folder = Path(self.folder)
         ext = self.fmt.lower()
         codec = {"mp3": ["-c:a", "libmp3lame", "-b:a", "320k"], "wav": ["-c:a", "pcm_s16le"],
@@ -2030,6 +2273,11 @@ class Player(ctk.CTkToplevel):
         base = self.base + (f" ({cut_label(cut)})" if cut else "")
         trim = f"atrim=start={cut[0]:.3f}:end={cut[1]:.3f},asetpts=PTS-STARTPTS," if cut else ""
         no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        # ปรับคีย์/ความเร็ว: ตอนบันทึกใช้ตัวปรับคุณภาพสูง (ช้ากว่าตอนฟัง) ถ้า ffmpeg ตัวนี้มี
+        tuned = tune_label(semi, tempo)
+        tune = tune_filter(semi, tempo / 100, has_rubberband(self.app.ffmpeg or "ffmpeg")) if tuned else ""
+        if tuned:
+            base += f" ({tuned})"
 
         def dest(sfx):
             d, n = folder / f"{base}{sfx}.{ext}", 2
@@ -2047,13 +2295,16 @@ class Player(ctk.CTkToplevel):
         # วิดีโอ: ภาพเป็นอินพุตแรก (ตัดช่วง = ต้องเข้ารหัสภาพใหม่ให้ตรงวินาที ไม่ตัด = ใช้ภาพเดิมไม่แปลง)
         v_in = (["-ss", f"{cut[0]:.3f}", "-to", f"{cut[1]:.3f}"] if cut else []) + ["-i", self.video_src or ""]
         x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+        if tempo != 100:  # ความเร็วเปลี่ยน: ภาพต้องเร็ว/ช้าตามเสียง (เข้ารหัสภาพใหม่)
+            x264 = ["-vf", f"setpts=(PTS-STARTPTS)/{tempo / 100:.4f}"] + x264
+        recode = bool(cut) or tempo != 100
 
         def video_out(args, amap, out):
             tail = ["-map", "0:v:0", "-map", amap] + codec + ["-shortest", "-movflags", "+faststart", out]
             try:
-                ffmpeg(v_in + args + (x264 if cut else ["-c:v", "copy"]) + tail)
+                ffmpeg(v_in + args + (x264 if recode else ["-c:v", "copy"]) + tail)
             except RuntimeError:
-                if cut:
+                if recode:
                     raise
                 ffmpeg(v_in + args + x264 + tail)  # ภาพเดิมใส่ MP4 ไม่ได้: แปลงเป็น H.264
 
@@ -2068,14 +2319,14 @@ class Player(ctk.CTkToplevel):
                         args += ["-i", self.files[x]]
                         chain += f"[{i + first}:a]{trim}volume={gains[x]:.3f}[s{i}];"
                     chain += "".join(f"[s{i}]" for i in range(len(keys)))
-                    chain += f"amix=inputs={len(keys)}:normalize=0[o]"
+                    chain += f"amix=inputs={len(keys)}:normalize=0" + (f",{tune}" if tune else "") + "[o]"
                     out = str(dest(T(" (มิกซ์ {parts})", parts=mix_name)))
                     if mp4:
                         video_out(args + ["-filter_complex", chain], "[o]", out)
                     else:
                         ffmpeg(args + ["-filter_complex", chain, "-map", "[o]"] + codec + [out])
                 else:  # ผลแยกเป็น WAV: แปลงเป็นชนิดที่เลือก (ตัดเฉพาะช่วงในกรอบถ้ามี)
-                    af = ["-af", trim.rstrip(",")] if cut else []
+                    af = ["-af", trim + tune if tune else trim.rstrip(",")] if cut or tune else []
                     out = str(dest(" (" + T(self.NAMES[k]) + ")"))
                     if mp4:
                         video_out(["-i", self.files[k]] + af, "1:a", out)
@@ -2122,7 +2373,8 @@ class Player(ctk.CTkToplevel):
 
 # ---------- หน้าต่างหลัก ----------
 class App(ctk.CTk, *DND_BASES):
-    TABS = ("วิดีโอ MP4", "เสียง MP3", "แยกเสียงร้อง")
+    TABS = ("วิดีโอ", "เสียง", "แยกเสียงร้อง")
+    EXTS = {"วิดีโอ": VIDEO_EXTS, "เสียง": AUDIO_EXTS}  # นามสกุลไฟล์ของแต่ละแท็บ
     # ทำเพิ่มหลังแยก (ชื่อตรงกับที่ separate.py รับ)
     EXTRAS = (("karaoke", "แยกเสียงร้องหลักออกจากเสียงประสาน"),)  # ที่เหลือรวมอยู่ในแต่ละโมเดลแล้ว
 
@@ -2156,10 +2408,10 @@ class App(ctk.CTk, *DND_BASES):
         self.tab_name = cfg.get("tab", self.TABS[0])
         self.volume = cfg.get("volume", 40)
         self.has_nvidia = bool(shutil.which("nvidia-smi"))  # การ์ดจอ NVIDIA: ชุด AI รุ่น CUDA
-        self.gpu_name = find_gpu()  # การ์ดจอยี่ห้ออื่น ใช้ผ่าน DirectML (โหมดเร็ว + RoFormer แบบ ONNX)
+        self.gpu_name = GPU_NAME.get()  # การ์ดจอยี่ห้ออื่น ใช้ผ่าน DirectML (โหมดเร็ว + RoFormer แบบ ONNX)
         self.has_gpu = self.has_nvidia or bool(self.gpu_name)
         self.pack_ok = full_ready()  # มีชุด AI เพิ่มแล้วหรือยัง
-        self.npu_name = find_npu()  # NPU ของ Intel (ไม่มี = "")
+        self.npu_name = NPU_NAME.get()  # NPU ของ Intel (ไม่มี = "")
         self.device = cfg.get("device", "gpu") if self.has_gpu else "cpu"  # แยกเสียงด้วย gpu / npu / cpu
         if cfg.get("device") == "npu":
             self.device = "npu" if self.npu_name and npu_ready() else ("gpu" if self.has_gpu else "cpu")
@@ -2176,21 +2428,29 @@ class App(ctk.CTk, *DND_BASES):
         self.app_latest = None  # Melodrop รุ่นล่าสุดบน GitHub Releases {"version", "url", "size", "page"}
         self.updated = False
         self.checking = False  # กำลังเช็กอัปเดต (กดปุ่มเช็ก)
-        self.sep_file = None  # ไฟล์ในเครื่องที่เลือกไว้ รอกดแยกเสียง
+        self.sep_files: list[str] = []  # ไฟล์ในเครื่องที่เลือกไว้ รอกดแยกเสียง (ตั้งแต่ 2 ไฟล์ = แยกต่อคิวแล้วบันทึกให้เลย)
+        self.queue_state: dict[str, str] = {}  # สถานะของไฟล์ในคิว: run / ok / fail (ไม่มี = รอ)
         self.job_pct = None  # เปอร์เซ็นต์รวมของงานแยกเสียงที่ทำอยู่ (None = ไม่ได้แยกเสียงอยู่)
         self.check_state = ""  # "" ยังไม่ได้กดเช็ก / "ok" เช็กแล้ว / "fail" เช็กไม่ได้
         self.extras = [x for x in cfg.get("extras", []) if x in dict(self.EXTRAS)]  # ทำเพิ่มหลังแยก
         self.sep_level = cfg.get("sep_level", "normal") if cfg.get("sep_level") in dict(SEP_LEVELS) else "normal"
         self.sep_format = cfg.get("sep_format", "MP3")  # ชนิดไฟล์ตอนบันทึกผลแยกเสียง
+        self.batch_fmt = cfg.get("batch_fmt") if cfg.get("batch_fmt") in Player.FORMATS else \
+            (self.sep_format if self.sep_format in Player.FORMATS else "MP3")  # ชนิดไฟล์ของผลที่แยกต่อคิว
         self.sep_folder = cfg.get("sep_folder", self.folder)  # ที่บันทึกผลแยกเสียง (ตั้งในหน้าต่างผลการแยกเสียง)
         self.mode = cfg.get("mode", "download")
         if self.mode not in ("download", "separate"):
             self.mode = "download"
         self.dl_tab = self.tab_name if self.tab_name in self.TABS[:2] else self.TABS[0]
+        # นามสกุลไฟล์ที่เลือกไว้ของแท็บ วิดีโอ/เสียง: เปิดโปรแกรมทุกครั้งเริ่มที่ MP4 / MP3 (ไม่จำข้ามรอบ)
+        self.exts = {tab: self.EXTS[tab][0] for tab in self.TABS[:2]}
+        self.item_state: dict[int, str] = {}  # คลิปในเพลย์ลิสต์ที่โหลดรอบล่าสุด: run กำลังโหลด / ok เสร็จ / fail โหลดไม่ได้
+        self.dl_prog = ""  # ข้อความบนปุ่มดาวน์โหลดระหว่างโหลด "90% 5/10" = เปอร์เซ็นต์ของคลิปนี้ (กลางปุ่ม) + ลำดับคลิป/ทั้งหมด (ตัวเล็กชิดขวา)
         self.page_key = ""
         self.trim_ok = False
         self.cfg_model = cfg.get("model")
         self.last_info = None
+        self.info_time = 0.0  # เวลาที่อ่านข้อมูลลิงก์ล่าสุด (ข้อมูลยังใหม่ = ใช้โหลดได้เลย ไม่ต้องอ่านซ้ำ)
         self.thumb_img = None
         self.palette = None
         self.shell_size = None  # ขนาดที่จัดหน้าตาไว้ล่าสุด
@@ -2303,6 +2563,8 @@ class App(ctk.CTk, *DND_BASES):
             hover_color=ACCENT_HOVER, text_color=ON_ACCENT, text_color_disabled=ON_ACCENT, font=F(16, "bold"),
             command=self.main_action, state="disabled",
         )
+        # ระหว่างโหลด: ลำดับคลิป/ทั้งหมด ตัวเล็กชิดขอบขวาของปุ่ม (เปอร์เซ็นต์อยู่กลางปุ่ม)
+        self.dl_count = L(self.dl_btn, "", 12, "bold", color=blend(ON_ACCENT, ACCENT, 0.25), bg=ACCENT)
         self.dl_btn.pack(side="left", fill="x", expand=True, pady=(0, S(8)))
         self.job_bar = tk.Canvas(drow, height=S(56), bg=CARD, bd=0, highlightthickness=0)
         self.job_bar.bind("<Configure>", lambda _e: self.draw_job_bar())
@@ -2367,6 +2629,26 @@ class App(ctk.CTk, *DND_BASES):
         b.pack(fill="x")
         for w in (drop, dicon, dtext, b):
             w.bind("<Button-1>", lambda _e: self.separate_local())
+        # คิว (เลือกไว้ตั้งแต่ 2 ไฟล์): รายการไฟล์ + ชนิดไฟล์และที่บันทึกของผลลัพธ์
+        self.queue_box = Box(body_)
+        self.queue_list = ScrollList(self.queue_box, height=30)
+        self.queue_list.pack(fill="x", pady=(S(8), 0))
+        qf = Box(self.queue_box)
+        qf.pack(fill="x", pady=(S(8), 0))
+        L(qf, T("บันทึกเป็น"), 12).pack(side="left")
+        bseg = ctk.CTkFrame(qf, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0, border_color=LINE)
+        bseg.pack(side="left", padx=S(8))
+        self.bfmt_btns = {}
+        for i, f in enumerate(Player.FORMATS):
+            fb = ctk.CTkButton(bseg, text=f, width=56, height=26, corner_radius=max(R - 3, 4), font=F(12, "bold"),
+                               command=lambda f=f: self.set_batch_fmt(f))
+            fb.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == len(Player.FORMATS) - 1 else 2), pady=4)
+            self.bfmt_btns[f] = fb
+        ctk.CTkButton(qf, text=T("เปลี่ยน"), command=self.pick_sep_folder, **small).pack(side="right")
+        self.queue_dir = L(qf, "", 12, anchor="w")
+        self.queue_dir.pack(side="left", fill="x", expand=True)
+        self.queue_rows: dict = {}
+        self.paint_bfmt()
 
         # ข้อมูลคลิป
         self.sec_clip, body_ = self.section(content)
@@ -2478,10 +2760,25 @@ class App(ctk.CTk, *DND_BASES):
                                 border_color=LINE)
         self.tab_btns = {}
         for i, name in enumerate(self.TABS[:2]):
-            b = ctk.CTkButton(self.seg, text=T(name), width=120, height=30, corner_radius=max(R - 3, 4),
-                              font=F(13, "bold"), command=lambda n=name: self.show_tab(n))
+            b = ctk.CTkButton(self.seg, text=T(name)[:1].upper() + T(name)[1:], width=120, height=30,
+                              corner_radius=max(R - 3, 4), font=F(13, "bold"), command=lambda n=name: self.show_tab(n))
             b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == 1 else 2), pady=4)
             self.tab_btns[name] = b
+        # นามสกุลไฟล์: ปุ่มเล็กใต้ปุ่ม วิดีโอ/เสียง (เปลี่ยนชุดตามแท็บ)
+        self.ext_row = Box(fbody)
+        self.ext_segs, self.ext_btns = {}, {}
+        for tab in self.TABS[:2]:
+            seg = ctk.CTkFrame(self.ext_row, fg_color=CARD, corner_radius=max(R - 2, 4), border_width=2 if LIGHT else 0,
+                               border_color=LINE)
+            exts = self.EXTS[tab]
+            for i, e in enumerate(exts):
+                b = ctk.CTkButton(seg, text=e.upper(), width=(248 - 4 * (len(exts) + 1)) // len(exts), height=24,
+                                  corner_radius=max(R - 5, 4), font=F(11, "bold"),
+                                  command=lambda t=tab, e=e: self.set_ext(t, e))
+                b.pack(side="left", padx=(4 if i == 0 else 2, 4 if i == len(exts) - 1 else 2), pady=3)
+                self.ext_btns[tab, e] = b
+            self.ext_segs[tab] = seg
+        self.paint_ext()
         self.dev_seg = ctk.CTkFrame(fhead, fg_color=CARD, corner_radius=R, border_width=2 if LIGHT else 0,
                                     border_color=LINE)
         self.dev_btns = {}
@@ -2643,6 +2940,7 @@ class App(ctk.CTk, *DND_BASES):
         self.paint_update()
 
         self.build_drop_cover()
+        self.paint_local()
         self.set_mode(self.mode)
 
     def section(self, parent, title: str | None = None, rule: bool = True, expand: bool = False):
@@ -2793,6 +3091,7 @@ class App(ctk.CTk, *DND_BASES):
         self.fmt_title.configure(text=T("โมเดล AI ที่ใช้แยก") if sep else T("แบบไฟล์"))
         if sep:
             self.seg.pack_forget()
+            self.ext_row.pack_forget()
             self.folder_row.pack_forget()
             if not self.dev_seg.winfo_manager():
                 self.dev_seg.pack(side="right")
@@ -2804,6 +3103,7 @@ class App(ctk.CTk, *DND_BASES):
             self.dev_lbl.pack_forget()
             self.lvl_seg.pack_forget()
             self.seg.pack(side="right")
+            self.ext_row.pack(fill="x", pady=(0, S(8)), before=self.list_box)
             if not self.folder_row.winfo_manager():
                 self.folder_row.pack(fill="x", pady=(0, S(10)), before=self.dl_row)
 
@@ -2841,7 +3141,9 @@ class App(ctk.CTk, *DND_BASES):
 
     def main_action(self):
         if self.mode == "separate":
-            if self.sep_file:
+            if len(self.sep_files) > 1:
+                self.separate_batch()
+            elif self.sep_file:
                 self.separate_file(self.sep_file)
             elif self.url_sep_ok():
                 self.download()
@@ -2884,10 +3186,18 @@ class App(ctk.CTk, *DND_BASES):
         if running:
             self.draw_job_bar()
         if self.mode == "separate":
-            text = T("แยกเสียง")
+            n = len(self.sep_files)
+            text = T("แยกเสียง {n} ไฟล์", n=n) if n > 1 else T("แยกเสียง")
             ok = self.sep_ready()
         else:
             text, ok = T("ดาวน์โหลด"), bool(self.selected) and not self.choose and not (self.is_playlist and not self.pl_sel)
+            if self.busy and self.dl_prog:  # กำลังโหลด: เปอร์เซ็นต์ของคลิปนี้กลางปุ่ม ลำดับคลิป/ทั้งหมดชิดขวา
+                text, count = self.dl_prog.split()
+                self.dl_count.configure(text=count)
+                if not self.dl_count.winfo_manager():
+                    self.dl_count.place(relx=1.0, x=-S(22), rely=0.5, anchor="e")
+        if not (self.busy and self.dl_prog and self.mode != "separate"):
+            self.dl_count.place_forget()
         live = ok  # ยังกดไม่ได้ (ไม่มีลิงก์/ไฟล์) = สีเทา
         self.dl_btn.configure(text=text, state="normal" if ok and not self.busy else "disabled",
                               fg_color=ACCENT if live else LINE2, text_color_disabled=ON_ACCENT if live else MUTED)
@@ -3087,6 +3397,7 @@ class App(ctk.CTk, *DND_BASES):
         if row:
             self.cfg_model = row.opt["model"]
         url, page, status = self.entry.get(), self.page_key, self.status.cget("text")
+        files = self.sep_files
         for w in list(self.winfo_children()):
             if not isinstance(w, tk.Toplevel):  # หน้าต่างฟังผลแยกเสียงที่เปิดอยู่ปล่อยไว้
                 w.destroy()
@@ -3098,6 +3409,9 @@ class App(ctk.CTk, *DND_BASES):
             if self.thumb_img is not None:
                 self.thumb = ctk.CTkImage(light_image=self.thumb_img, dark_image=self.thumb_img, size=(160, 90))
                 self.thumb_lbl.configure(image=self.thumb)
+        if files:  # ไฟล์ในเครื่องที่เลือกไว้ (show_info ล้างทิ้ง) ใส่กลับ
+            self.sep_files = files
+            self.paint_local()
         self.set_mode(page or self.mode)
         if keep_status:
             self.set_status(status)
@@ -3113,6 +3427,11 @@ class App(ctk.CTk, *DND_BASES):
     def selected(self) -> OptionRow | None:
         return self.chosen.get(self.tab_name)
 
+    @property
+    def sep_file(self) -> str | None:
+        """ไฟล์ในเครื่องที่เลือกไว้ (ไฟล์แรกของคิว)  None = ไม่ได้เลือก"""
+        return self.sep_files[0] if self.sep_files else None
+
     # ---------- ตั้งค่า ----------
     def load_cfg(self) -> dict:
         try:
@@ -3126,7 +3445,7 @@ class App(ctk.CTk, *DND_BASES):
             data = {"folder": self.folder, "tab": self.dl_tab, "color": self.theme, "volume": self.volume,
                     "sep_folder": self.sep_folder, "device": self.device, "lang": LANG, "pl_naming": self.pl_naming,
                     "extras": self.extras, "sep_format": self.sep_format, "sep_level": self.sep_level,
-                    "sep_out": self.sep_out, "pv_w": self.pv_w, "pv_wave": self.pv_wave,
+                    "sep_out": self.sep_out, "pv_w": self.pv_w, "pv_wave": self.pv_wave, "batch_fmt": self.batch_fmt,
                     "mode": self.mode, "model": row.opt["model"] if row else ""}
             CONFIG.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         except Exception:
@@ -3506,6 +3825,7 @@ class App(ctk.CTk, *DND_BASES):
         for w in inner.winfo_children():
             w.destroy()
         self.item_rows = {}
+        self.item_state = {}
         for i, e in enumerate(self.pl_entries, 1):
             row = Box(inner)
             row.pack(fill="x")
@@ -3520,21 +3840,37 @@ class App(ctk.CTk, *DND_BASES):
             name.pack(side="left", fill="x", expand=True, pady=S(3))
             for w in (row, box, num, dur, name):
                 w.bind("<Button-1>", lambda _e, i=i: self.toggle_item(i))
-            self.item_rows[i] = (box, name)
+            self.item_rows[i] = (box, name, row, num, dur)
         self.paint_items()
         self.items_box.to_top()
 
     def paint_items(self):
         ok = self.pl_available()
-        for i, (box, name) in self.item_rows.items():
-            on = i in self.pl_sel
-            dim = MUTED if i in ok else LINE2
-            box.configure(text="\u2611" if on else "\u2610", fg=ACCENT if on else dim)
-            name.configure(fg=TEXT if on else dim)
+        for i in self.item_rows:
+            self.paint_item(i, i in ok)
         n, total = len(self.pl_sel), len(ok)
         self.items_lbl.configure(text=T("คลิปในเพลย์ลิสต์ · เลือก {n} จาก {total}", n=n, total=total))
         self.items_all.configure(text=T("เอาติ๊กออกทั้งหมด") if n == total else T("เลือกทั้งหมด"))
         self.refresh_action()
+
+    def paint_item(self, i: int, can: bool = True):
+        """แถวของคลิป: ติ๊ก/ไม่ติ๊ก  ระหว่างและหลังโหลดมีสีพื้นบอกผล (เขียว = เสร็จ, แดง = โหลดไม่ได้, สีหลัก = กำลังโหลด)"""
+        box, name, *rest = self.item_rows[i]
+        on = i in self.pl_sel
+        dim = MUTED if can else LINE2
+        st = self.item_state.get(i)
+        if st:
+            mark, color, bg = {"ok": ("\u2714", GOOD, blend(BG, GOOD, 0.16)), "fail": ("\u2718", BAD, blend(BG, BAD, 0.14)),
+                               "run": ("\u25b6", ACCENT, CARD_SEL)}[st]
+            box.configure(text=mark, fg=color)
+            name.configure(fg=TEXT)
+        else:
+            bg = BG
+            box.configure(text="\u2611" if on else "\u2610", fg=ACCENT if on else dim)
+            name.configure(fg=TEXT if on else dim)
+        if box.cget("bg") != bg:
+            for w in (box, name, *rest):
+                w.configure(bg=bg)
 
     def toggle_item(self, i: int):
         if self.busy or i not in self.pl_available():
@@ -3550,7 +3886,7 @@ class App(ctk.CTk, *DND_BASES):
         self.paint_items()
 
     def show_info(self, url: str, info: dict):
-        if self.sep_file:
+        if self.sep_files:
             self.set_sep_file(None)
         self.choose = None
         self.info_url = url
@@ -3562,11 +3898,11 @@ class App(ctk.CTk, *DND_BASES):
             count = len(self.pl_entries)
             self.pl_sel = self.pl_available()
             self.build_items()
-            video, audio = options_for_playlist(count)
+            video, audio = options_for_playlist(count, *self.exts.values())
             meta = T("เพลย์ลิสต์ · {count} คลิป", count=count) + (f" · {info.get('uploader')}" if info.get("uploader") else "")
         else:
-            video, audio = options_for_video(info)
-            self.build_vid(video)
+            video, audio = options_for_video(info, *self.exts.values())
+            self.build_vid(options_for_video(info)[0])  # แยกเสียงเป็นวิดีโอ: MP4 เสมอ
             parts = [info.get("uploader") or info.get("channel"), human_time(info.get("duration"))]
             if info.get("view_count"):
                 parts.append(T("{n} ครั้ง", n=f"{info['view_count']:,}"))
@@ -3631,7 +3967,7 @@ class App(ctk.CTk, *DND_BASES):
             o = r.opt
             if o["kind"] == "sep":
                 return r
-            if o["kind"] == "mp3" and o.get("bitrate") == "192":
+            if o["kind"] == "audio" and o.get("bitrate") == "192":
                 return r
             if o["kind"] == "video" and o["main"] == T("ดีที่สุด"):
                 return r
@@ -3645,6 +3981,10 @@ class App(ctk.CTk, *DND_BASES):
             self.dl_tab = name
         self.save_cfg()
         self.paint_tabs()
+        if name in self.ext_segs and not self.ext_segs[name].winfo_manager():  # ปุ่มนามสกุลของแท็บนี้
+            for w in self.ext_segs.values():
+                w.pack_forget()
+            self.ext_segs[name].pack(side="right")
         for tab, page in self.pages.items():
             if tab == name:
                 page.pack(fill="both", expand=True)
@@ -3652,6 +3992,40 @@ class App(ctk.CTk, *DND_BASES):
                 page.pack_forget()
         self.list_box.to_top()
         self.refresh_action()
+
+    def set_ext(self, tab: str, ext: str):
+        """เปลี่ยนนามสกุลไฟล์ของแท็บ: สร้างรายการใหม่ตามนามสกุลนั้น (วิดีโอ: คงความละเอียดที่เลือกไว้)"""
+        if self.busy or self.exts[tab] == ext:
+            return
+        self.exts[tab] = ext
+        self.paint_ext()
+        self.save_cfg()
+        if not (self.last_info and self.info_url):
+            return
+        info = self.last_info[1]
+        keep = {t: r.opt["main"] for t, r in self.chosen.items() if t == self.TABS[0]}
+        if self.is_playlist:
+            video, audio = options_for_playlist(len(self.pl_entries), *self.exts.values())
+        else:
+            video, audio = options_for_video(info, *self.exts.values())
+        self.build_pages({self.TABS[0]: video, self.TABS[1]: audio})
+        for t, main in keep.items():
+            row = next((r for r in self.rows if r.tab == t and r.opt["main"] == main), None)
+            if row and row is not self.chosen.get(t):
+                self.chosen[t].set_selected(False)
+                self.chosen[t] = row
+                row.set_selected(True)
+        cut = self.trim_range()  # ขนาดไฟล์ของรายการใหม่ตามช่วงที่ตัดไว้
+        if cut and self.dur:
+            for r in self.rows:
+                r.set_fraction((cut[1] - cut[0]) / self.dur)
+        self.show_tab(self.tab_name)
+
+    def paint_ext(self):
+        for (tab, e), b in self.ext_btns.items():
+            on = e == self.exts[tab]
+            b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED)
 
     def pick(self, row: OptionRow):
         if self.busy:
@@ -3706,6 +4080,9 @@ class App(ctk.CTk, *DND_BASES):
         self.cancel.clear()
         self.set_busy(True)
         self.bar.set(0)
+        if self.item_state:  # ล้างสีผลของรอบก่อน
+            self.item_state = {}
+            self.paint_items()
         if self.trim_on.get():
             self.apply_times()
         cut = self.trim_range()
@@ -3720,15 +4097,47 @@ class App(ctk.CTk, *DND_BASES):
         vid = self.vid_choice() if opt["kind"] == "sep" else None
         if vid:
             opt["video_format"] = vid["format"]
-        threading.Thread(target=self.download_worker, args=(self.info_url, opt, folder, cut),
+        # คลิปเดี่ยวที่เพิ่งอ่านข้อมูลมา (ลิงก์ไฟล์ของ YouTube ใช้ได้หลายชั่วโมง): ส่งข้อมูลนั้นไปโหลดเลย
+        info = None
+        if not self.is_playlist and self.last_info and self.last_info[0] == self.info_url                 and time.monotonic() - self.info_time < 1800:
+            info = self.last_info[1]
+        threading.Thread(target=self.download_worker, args=(self.info_url, opt, folder, cut, info),
                          daemon=True).start()
 
-    def download_worker(self, url: str, opt: dict, folder: Path, cut: tuple[float, float] | None = None):
+    def download_worker(self, url: str, opt: dict, folder: Path, cut: tuple[float, float] | None = None,
+                        info: dict | None = None):
+        """info = ข้อมูลคลิปที่อ่านไว้แล้วตอนกดยืนยัน: โหลดจากข้อมูลนั้นเลย ไม่ต้องอ่านจาก YouTube ซ้ำ (เริ่มโหลดเร็วขึ้นหลายวินาที)"""
         emit = self.events.put
 
         # แยกเสียงจากลิงก์: ไฟล์ที่ต้องโหลด (ภาพ+เสียงแยกกัน = 2) ไว้คิดเปอร์เซ็นต์รวม
         parts = {"n": 2 if opt["kind"] == "sep" and "+" in (opt.get("video_format") or "").split("/")[0] else 1,
                  "done": 0}
+        cur = {"id": None, "done": 0}  # คลิปที่กำลังโหลด: โหลดไฟล์ย่อย (ภาพ/เสียง) เสร็จไปกี่ไฟล์
+        # เพลย์ลิสต์: ผลของแต่ละคลิป ไว้ระบายสีแถวในรายการ (ลำดับในเพลย์ลิสต์ -> run / ok / fail)
+        sel = sorted(self.pl_sel) if self.is_playlist else []
+        items: dict[int, str] = {}
+
+        def mark(i, state):
+            if i in sel and items.get(i) != state:
+                items[i] = state
+                emit(("item", (i, state)))
+
+        def begin(i):
+            """เริ่มทำคลิป i: คลิปก่อนหน้าที่เลือกไว้แต่ยังไม่เสร็จ = โหลดไม่ได้ (yt-dlp ข้ามไปแล้ว)"""
+            if not i or items.get(i) == "ok":
+                return
+            for j in sel:
+                if j < i and items.get(j) != "ok":
+                    mark(j, "fail")
+            mark(i, "run")
+
+        def close_items(stopped: bool):
+            """จบงาน: กดหยุด = คลิปที่ค้างกลับเป็นปกติ  ไม่ได้กดหยุด = คลิปที่เลือกแต่ไม่เสร็จคือโหลดไม่ได้"""
+            for j in sel:
+                if stopped and items.get(j) == "run":
+                    mark(j, "")
+                elif not stopped and items.get(j) != "ok":
+                    mark(j, "fail")
 
         def hook(d):
             if self.cancel.is_set():
@@ -3743,20 +4152,34 @@ class App(ctk.CTk, *DND_BASES):
             if d["status"] == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate")
                 info = d.get("info_dict") or {}
+                begin(info.get("playlist_index"))
                 part = T("เสียง") if info.get("vcodec") == "none" else T("ภาพ")
-                idx = info.get("playlist_index")
+                idx = info.get("playlist_autonumber") or info.get("playlist_index")  # ลำดับในคลิปที่เลือกโหลด
                 n = info.get("n_entries") or info.get("playlist_count")
                 prefix = T("คลิป {idx}/{n} · ", idx=idx, n=n) if idx and n else ""
                 if total:
                     pct = d.get("downloaded_bytes", 0) / total
                     emit(("progress", pct))
+                    if opt["kind"] != "sep":  # บนปุ่มดาวน์โหลด: เปอร์เซ็นต์ของคลิปนี้ (ภาพ+เสียงรวมกัน) ลำดับ/ทั้งหมด
+                        if info.get("id") != cur["id"]:
+                            cur.update(id=info.get("id"), done=0)
+                        k = len(info.get("requested_formats") or [0])
+                        whole = min((min(cur["done"], k - 1) + pct) / k, 1.0)
+                        emit(("button", f"{int(whole * 100)}% {idx or 1}/{n or 1}"))
                     speed = (d.get("_speed_str") or "").strip()
                     eta = (d.get("_eta_str") or "").strip()
                     emit(("status", prefix + T("กำลังโหลด{part}  {pct}%   {speed}   เหลือ {eta}", part=part, pct=f"{pct * 100:5.1f}", speed=speed, eta=eta)))
             elif d["status"] == "finished":
                 emit(("progress", 1.0))
+                if (d.get("info_dict") or {}).get("id") == cur["id"]:
+                    cur["done"] += 1
 
         def pp_hook(d):
+            i = (d.get("info_dict") or {}).get("playlist_index")
+            if d.get("postprocessor") == "MoveFiles" and d["status"] == "finished":  # ขั้นสุดท้ายของคลิปนี้
+                mark(i, "ok")
+            else:
+                begin(i)
             if d["status"] == "started":
                 emit(("busy", None))
                 emit(("status", T("กำลังรวม/แปลงไฟล์…")))
@@ -3774,33 +4197,51 @@ class App(ctk.CTk, *DND_BASES):
             "postprocessor_hooks": [pp_hook],
             "format_sort": ["res", "vcodec:h264", "acodec:m4a"],
             "ignoreerrors": self.is_playlist,  # เพลย์ลิสต์: คลิปไหนเสียข้ามไป
+            "concurrent_fragment_downloads": 4,  # ไฟล์ที่ YouTube ส่งมาเป็นท่อนเล็ก ๆ: โหลดทีละ 4 ท่อนพร้อมกัน
         }
         if self.is_playlist and len(self.pl_sel) < len(self.pl_entries):  # เฉพาะคลิปที่ติ๊ก
             o["playlist_items"] = ",".join(str(i) for i in sorted(self.pl_sel))
         if opt["kind"] == "video":
+            ext = opt.get("ext", "mp4")
             o["format"] = opt["format"]
-            o["merge_output_format"] = "mp4"
+            o["merge_output_format"] = ext
+            if ext == "mkv":  # ไฟล์ที่มีภาพ+เสียงในตัว (ไม่ต้องรวม) ยังเป็น mp4: เปลี่ยนกล่องเป็น mkv ไม่แปลงภาพ/เสียง
+                o["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mkv"}]
+            if ext == "webm":  # เลือกภาพ VP9 + เสียง Opus ก่อน  ถ้าคลิปไม่มี: รวมเป็น mkv แล้วแปลงเป็น webm
+                o["format_sort"] = ["res", "vcodec:vp9", "acodec:opus"]
+                o["merge_output_format"] = "webm/mkv"
+                o["postprocessors"] = [{"key": "FFmpegVideoConvertor", "preferedformat": "webm"}]
         elif opt["kind"] == "sep":  # โหลดเสียงไว้ในโฟลเดอร์ชั่วคราว แล้วค่อยแยก
             tmp = tempfile.mkdtemp(prefix="ytsep_")
             o["outtmpl"] = os.path.join(tmp, "source.%(ext)s")
             o["format"] = opt.get("video_format") or "bestaudio/best"
             if opt.get("video_format"):
                 o["merge_output_format"] = "mp4"
-        elif opt["kind"] == "mp3":
-            o["format"] = "bestaudio/best"
-            o["postprocessors"] = [
-                {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": opt["bitrate"]},
-                {"key": "FFmpegMetadata"},
-            ]
-        else:
-            o["format"] = opt["format"]
+        else:  # เสียง: แปลงเป็นนามสกุลที่เลือก (ตรงกับต้นฉบับอยู่แล้ว = ไม่แปลง)
+            o["format"] = opt.get("format") or "bestaudio/best"
+            pp = {"key": "FFmpegExtractAudio", "preferredcodec": opt["codec"]}
+            if opt.get("bitrate"):
+                pp["preferredquality"] = opt["bitrate"]
+            o["postprocessors"] = [pp, {"key": "FFmpegMetadata"}]
         if cut:
             o["download_ranges"] = yt_dlp.utils.download_range_func(None, [cut])
             # วิดีโอ: เข้ารหัสใหม่ตรงจุดตัด ไม่อย่างนั้นภาพจะเริ่มคลาดไปหลายวินาที
             o["force_keyframes_at_cuts"] = opt["kind"] == "video" or bool(opt.get("video_format"))
         try:
-            with yt_dlp.YoutubeDL(o) as ydl:
-                code = ydl.download([url])
+            code = None
+            if info is not None:
+                try:
+                    with yt_dlp.YoutubeDL(o) as ydl:
+                        ydl.process_ie_result(ydl.sanitize_info(info, True), download=True)
+                        code = ydl._download_retcode
+                except yt_dlp.utils.DownloadCancelled:
+                    raise
+                except Exception:  # ข้อมูลที่อ่านไว้ใช้ไม่ได้แล้ว (เช่น ลิงก์ไฟล์หมดอายุ): อ่านใหม่แบบเดิม
+                    if self.cancel.is_set():
+                        raise yt_dlp.utils.DownloadCancelled()
+            if code is None:
+                with yt_dlp.YoutubeDL(o) as ydl:
+                    code = ydl.download([url])
             if opt["kind"] == "sep" and not code and not self.cancel.is_set():
                 src = next((str(f) for f in Path(tmp).glob("source.*")), None)
                 if not src:
@@ -3810,15 +4251,18 @@ class App(ctk.CTk, *DND_BASES):
                     base += f" ({cut_label(cut)})"
                 self.separate_job(src, base, folder, opt["model"], tmp, start=0.25)
                 return
+            close_items(self.cancel.is_set())
             if self.cancel.is_set():
                 emit(("finish", (T("หยุดแล้ว"), MUTED)))
             elif code:
                 emit(("finish", (T("โหลดเสร็จบางส่วน มีบางคลิปที่โหลดไม่ได้"), BAD)))
             else:
-                emit(("finish", (T("✔ ดาวน์โหลดเสร็จแล้ว กด “เปิด” เพื่อดูไฟล์"), GOOD)))
+                emit(("finish", (T("✔ ดาวน์โหลดเสร็จแล้ว"), GOOD)))
         except yt_dlp.utils.DownloadCancelled:
+            close_items(True)
             emit(("finish", (T("หยุดแล้ว"), MUTED)))
         except Exception as e:
+            close_items(False)
             emit(("finish", (T("✘ ไม่สำเร็จ: ") + str(e).replace("ERROR: ", "")[:200], BAD)))
 
     # ---------- ลากไฟล์/ลิงก์มาวาง ----------
@@ -3884,9 +4328,7 @@ class App(ctk.CTk, *DND_BASES):
                 return
             if self.page_key != "separate":
                 self.set_mode("separate")
-            self.set_sep_file(media[0])
-            if len(media) > 1:
-                self.set_status(T("แยกทีละไฟล์: เลือก {name} ไว้แล้ว (ไฟล์อื่นลากมาใหม่ทีหลัง)", name=Path(media[0]).name))
+            self.add_sep_files(media)
             return
         text = data.strip().strip("{}")
         if re.match(r"https?://", text):
@@ -4384,41 +4826,123 @@ class App(ctk.CTk, *DND_BASES):
         threading.Thread(target=work, daemon=True).start()
 
     def separate_local(self):
-        """เลือกไฟล์ในเครื่อง (ยังไม่เริ่ม รอกดแยกเสียง)"""
+        """เลือกไฟล์ในเครื่อง (ยังไม่เริ่ม รอกดแยกเสียง) เลือกทีละหลายไฟล์ได้"""
         if self.busy:
             return
-        path = filedialog.askopenfilename(
+        paths = filedialog.askopenfilenames(
             parent=self, title=T("เลือกไฟล์เพลงหรือคลิป"),
             filetypes=[(T("เพลง/คลิป"), "*.mp3 *.m4a *.wav *.flac *.ogg *.opus *.webm *.aac *.wma *.mp4 *.mkv *.mov *.avi"),
                        (T("ทุกไฟล์"), "*.*")],
         )
-        if path:
-            self.set_sep_file(path)
+        if paths:
+            self.add_sep_files(list(paths))
+
+    def add_sep_files(self, paths: list):
+        """เพิ่มไฟล์ที่จะแยกเสียง (ไฟล์ที่มีอยู่แล้วไม่เพิ่มซ้ำ)"""
+        have = {os.path.normcase(os.path.abspath(p)) for p in self.sep_files}
+        for p in paths:
+            key = os.path.normcase(os.path.abspath(p))
+            if key not in have:
+                have.add(key)
+                self.sep_files.append(p)
+        self.local_changed()
+
+    def remove_sep_file(self, path: str):
+        if not self.busy:
+            self.sep_files = [p for p in self.sep_files if p != path]
+            self.local_changed()
 
     def set_sep_file(self, path: str | None):
-        """ไฟล์ที่จะแยกเสียง: เลือกไฟล์แล้ว ข้อมูลคลิปจากลิงก์ซ่อนไว้ (ใช้ไฟล์นี้แทน)  None = กลับไปใช้ลิงก์"""
-        self.sep_file = path
-        if path:
-            self.local_lbl.configure(text=Path(path).name, font=TF(13, "bold"))
-            self.local_btn.configure(text=T("เปลี่ยนไฟล์…"))
-            self.local_clear.pack(side="right", before=self.local_btn)
-            self.set_status(T("เลือกไฟล์แล้ว กดแยกเสียงได้เลย"))
+        """ไฟล์ที่จะแยกเสียง: เลือกไฟล์แล้ว ข้อมูลคลิปจากลิงก์ซ่อนไว้ (ใช้ไฟล์นี้แทน)  None = เอาออกทั้งหมด กลับไปใช้ลิงก์"""
+        self.sep_files = [path] if path else []
+        self.local_changed()
+
+    def local_changed(self):
+        self.queue_state = {p: st for p, st in self.queue_state.items() if p in self.sep_files and st == "fail"}
+        self.paint_local()
+        n = len(self.sep_files)
+        if n > 1:
+            self.set_status(T("เลือกไว้ {n} ไฟล์ กดแยกเสียงเพื่อแยกต่อคิว แล้วบันทึกผลให้เลย", n=n))
         else:
-            self.local_lbl.configure(text="mp3 · m4a · wav · flac · mp4 · mkv · mov", font=TF(12))
-            self.local_btn.configure(text=T("เลือกไฟล์…"))
-            self.local_clear.pack_forget()
-            self.set_status(self.hint())
+            self.set_status(T("เลือกไฟล์แล้ว กดแยกเสียงได้เลย") if n else self.hint())
         self.layout()
         self.refresh_action()
+
+    def paint_local(self):
+        """ส่วน "จากไฟล์ในเครื่อง" ตามไฟล์ที่เลือกไว้: ยังไม่มี / ไฟล์เดียว (แยกแล้วเปิดหน้าต่างฟังผล) / หลายไฟล์ (คิว)"""
+        files = self.sep_files
+        n = len(files)
+        if n == 0:
+            self.local_lbl.configure(text="mp3 · m4a · wav · flac · mp4 · mkv · mov", font=TF(12))
+        else:
+            self.local_lbl.configure(text=Path(files[0]).name if n == 1 else T("{n} ไฟล์ในคิว", n=n),
+                                     font=TF(13, "bold"))
+        self.local_btn.configure(text=T("เพิ่มไฟล์…") if n else T("เลือกไฟล์…"))
+        if n and not self.local_clear.winfo_manager():
+            self.local_clear.pack(side="right", before=self.local_btn)
+        elif not n:
+            self.local_clear.pack_forget()
+        inner = self.queue_list.inner
+        for w in inner.winfo_children():
+            w.destroy()
+        self.queue_rows = {}
+        if n < 2:
+            self.queue_box.pack_forget()
+            return
+        row = None
+        for i, p in enumerate(files, 1):
+            row = Box(inner)
+            row.pack(fill="x")
+            L(row, f"{i:02d}", 12, anchor="w", width=3).pack(side="left", padx=(S(4), 0))
+            x = L(row, "✕", 12, cursor="hand2", width=3)  # เอาไฟล์นี้ออกจากคิว
+            x.pack(side="right")
+            x.bind("<Button-1>", lambda _e, p=p: self.remove_sep_file(p))
+            state = L(row, "", 12, anchor="e")
+            state.pack(side="right", padx=(S(8), S(4)))
+            L(row, Path(p).name, 13, color=TEXT, anchor="w").pack(side="left", fill="x", expand=True, pady=S(3))
+            self.queue_rows[p] = state
+        self.paint_queue()
+        self.queue_dir.configure(text=T("ที่ {path}", path=self.short_path(self.sep_folder, 44)))
+        inner.update_idletasks()
+        self.queue_list.canvas.configure(height=min(n, 6) * row.winfo_reqheight())  # เกิน 6 ไฟล์: เลื่อนดู
+        self.queue_box.pack(fill="x")
+        self.queue_list.to_top()
+
+    def paint_queue(self):
+        look = {"run": (T("กำลังแยก…"), ACCENT), "ok": (T("✔ เสร็จ"), GOOD), "fail": (T("✘ ไม่สำเร็จ"), BAD)}
+        for p, lbl in self.queue_rows.items():
+            text, color = look.get(self.queue_state.get(p), ("", MUTED))
+            lbl.configure(text=text, fg=color)
+
+    def set_batch_fmt(self, f: str):
+        self.batch_fmt = f
+        self.paint_bfmt()
+        self.save_cfg()
+
+    def paint_bfmt(self):
+        for f, b in self.bfmt_btns.items():
+            on = f == self.batch_fmt
+            b.configure(fg_color=ACCENT if on else CARD, hover_color=ACCENT_HOVER if on else LINE,
+                        text_color=ON_ACCENT if on else MUTED)
+
+    def pick_sep_folder(self):
+        """ที่บันทึกผลแยกเสียง (ใช้ร่วมกับหน้าต่างผลการแยกเสียง)"""
+        d = filedialog.askdirectory(parent=self, initialdir=self.sep_folder)
+        if d:
+            self.sep_folder = d
+            self.queue_dir.configure(text=T("ที่ {path}", path=self.short_path(d, 44)))
+            self.save_cfg()
 
     def sep_ready(self) -> bool:
         return bool(self.sep_file) or self.url_sep_ok()
 
+    def sep_model(self) -> str:
+        row = self.chosen.get(self.TABS[2])
+        return row.opt["model"] if row else SEP_MODELS[0]["model"]
+
     def separate_file(self, path: str):
         if self.busy or not self.check_ai():
             return
-        row = self.chosen.get(self.TABS[2])
-        model = row.opt["model"] if row else SEP_MODELS[0]["model"]
         folder = Path(self.folder)
         folder.mkdir(parents=True, exist_ok=True)
         self.cancel.clear()
@@ -4427,123 +4951,92 @@ class App(ctk.CTk, *DND_BASES):
         self.bar.set(0)
         self.set_status(T("เตรียมไฟล์ {name}…", name=Path(path).name))
         tmp = tempfile.mkdtemp(prefix="ytsep_")
-        threading.Thread(target=self.separate_job, args=(path, safe_name(Path(path).stem), folder, model, tmp),
-                         daemon=True).start()
+        threading.Thread(target=self.separate_job, daemon=True,
+                         args=(path, safe_name(Path(path).stem), folder, self.sep_model(), tmp)).start()
+
+    def separate_batch(self):
+        """แยกเสียงทุกไฟล์ในคิวทีละไฟล์ แล้วบันทึกทุกส่วนลงโฟลเดอร์เลย (ไม่เปิดหน้าต่างฟังผล)"""
+        if self.busy or not self.check_ai():
+            return
+        self.cancel.clear()
+        self.job_pct = 0
+        self.queue_state = {}
+        self.paint_queue()
+        self.set_busy(True)
+        self.bar.set(0)
+        threading.Thread(target=self.batch_job, daemon=True,
+                         args=(list(self.sep_files), Path(self.sep_folder), self.sep_model(), self.batch_fmt)).start()
+
+    def batch_job(self, paths: list, folder: Path, model: str, fmt: str):
+        """เธรดเบื้องหลัง: ไฟล์ไหนไม่สำเร็จข้ามไปทำไฟล์ถัดไป  กดหยุด = เลิกทั้งคิว (ไฟล์ที่เสร็จแล้วไม่หาย)"""
+        emit = self.events.put
+        n, done, bad = len(paths), [], []
+        for i, src in enumerate(paths):
+            if self.cancel.is_set():
+                break
+            emit(("queue", (src, "run")))
+            tmp = tempfile.mkdtemp(prefix="ytsep_")
+            prefix = T("ไฟล์ {i}/{n} · ", i=i + 1, n=n)
+            try:
+                files, _video, _dur = self.run_separation(
+                    src, tmp, model, lambda f, i=i: emit(("overall", (i + 0.97 * f) / n)), prefix)
+                emit(("busy", None))
+                emit(("status", prefix + T("กำลังบันทึก…")))
+                folder.mkdir(parents=True, exist_ok=True)
+                self.export_stems(files, safe_name(Path(src).stem), folder, fmt)
+                done.append(src)
+                emit(("queue", (src, "ok")))
+            except yt_dlp.utils.DownloadCancelled:
+                emit(("queue", (src, "")))
+                break
+            except Exception as e:
+                bad.append(f"{Path(src).name}: {self.sep_error(e)}")
+                emit(("queue", (src, "fail")))
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+            emit(("overall", (i + 1) / n))
+        emit(("queue_done", done))
+        if bad:
+            emit(("finish", (T("แยกเสียงเสร็จ {k} จาก {n} ไฟล์ · ✘ {err}", k=len(done), n=n, err=bad[0][:160]), BAD)))
+        elif len(done) < n:
+            emit(("finish", (T("หยุดแล้ว (เสร็จ {k} จาก {n} ไฟล์)", k=len(done), n=n), MUTED)))
+        else:
+            emit(("finish", (T("✔ แยกเสียงเสร็จ {n} ไฟล์ บันทึกไว้ที่ {path}", n=n, path=self.short_path(str(folder), 50)),
+                             GOOD)))
+
+    def export_stems(self, files: dict, base: str, folder: Path, fmt: str):
+        """บันทึกผลแยก (WAV ชั่วคราว) ทุกส่วนเป็นไฟล์ชนิดที่เลือก ชื่อแบบเดียวกับที่หน้าต่างผลการแยกเสียงบันทึก"""
+        ext = fmt.lower()
+        codec = {"mp3": ["-c:a", "libmp3lame", "-b:a", "320k"], "wav": ["-c:a", "pcm_s16le"], "flac": ["-c:a", "flac"]}[ext]
+        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        for k in Player.ORDER:
+            if k not in files:
+                continue
+            stem = f"{base} ({T(Player.NAMES[k])})"
+            dest, i = folder / f"{stem}.{ext}", 2
+            while dest.exists():
+                dest = folder / f"{stem} ({i}).{ext}"
+                i += 1
+            r = subprocess.run([self.ffmpeg or "ffmpeg", "-v", "error", "-y", "-i", files[k]] + codec + [str(dest)],
+                               capture_output=True, creationflags=no_win)
+            if r.returncode:
+                raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[-150:])
+
+    @staticmethod
+    def sep_error(e: Exception) -> str:
+        return T("แบบที่เลือกต้องโหลดชุด AI เพิ่มก่อน") if "NEED_AI_PACK" in str(e) else str(e)[:220]
 
     def separate_job(self, src: str, base: str, folder: Path, model: str, tmp: str, start: float = 0.0):
-        """เธรดเบื้องหลัง: แปลงเป็น wav > เรียก separate.py (โปรเซสแยก กดหยุดได้) > เปิดหน้าต่างฟัง
+        """เธรดเบื้องหลัง: แยกเสียง > เปิดหน้าต่างฟัง
         start = เปอร์เซ็นต์รวมที่ทำไปแล้ว (แยกจากลิงก์: โหลดคลิปคือ 25% แรก)"""
         emit = self.events.put
-
-        def overall(f: float):  # f = ส่วนแยกเสียงที่ทำไปแล้ว 0..1 > เปอร์เซ็นต์รวม start..95%
-            emit(("overall", start + (0.95 - start) * f))
-
-        overall(0.0)
-        emit(("busy", None))
-        emit(("stoppable", None))
-        emit(("status", T("เตรียมไฟล์เสียง…")))
-        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        wav = os.path.join(tmp, "input.wav")
         try:
-            r = subprocess.run(
-                [self.ffmpeg or "ffmpeg", "-hide_banner", "-y", "-i", src, "-vn", "-ac", "2", "-ar", "44100", wav],
-                capture_output=True, creationflags=no_win,
-            )
-            err = r.stderr.decode("utf-8", "replace")
-            if r.returncode or not os.path.exists(wav):
-                last = err.strip().splitlines()[-1][:150] if err.strip() else ""
-                raise RuntimeError(T("เปิดไฟล์เสียงไม่ได้ ") + last)
-            # มีภาพจริง (ไม่นับรูปปกที่ฝังในไฟล์เพลง)
-            video = src if re.search(r"Stream #[^\n]*: Video: (?![^\n]*attached pic)", err) else None
-            m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
-            dur = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0.0
-            if self.cancel.is_set():
-                raise yt_dlp.utils.DownloadCancelled()
-            overall(0.03)
-            MODEL_DIR.mkdir(exist_ok=True)
-            env = os.environ | {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "MELODROP_NPU_DIR": str(NPU_DIR)}
-            py = Path(sys.executable)
-            if py.name.lower() == "pythonw.exe" and (py.parent / "python.exe").exists():
-                py = py.parent / "python.exe"
-            proc = subprocess.Popen(
-                [str(py), str(APP_DIR / "separate.py"), wav, tmp, "track", model, str(MODEL_DIR), self.eff_device(),
-                 ",".join((MODEL_EXTRAS.get(model, []) if self.eff_level() == "fine" else []) + self.eff_extras())],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, creationflags=no_win,
-            )
-            stage = {"name": "load", "step": (1, 1, "separate")}
-            steps = {
-                "separate": T("กำลังแยกเสียงร้องกับดนตรี"), "ensemble": T("กำลังแยกซ้ำด้วยโมเดลที่ 2"),
-                "dereverb": T("กำลังลบเสียงก้อง"), "denoise": T("กำลังลบเสียงซ่า"),
-                "karaoke": T("กำลังแยกเสียงประสาน"),
-            }
-
-            def step_text() -> str:
-                i, n, key = stage["step"]
-                what = T("กำลังดาวน์โหลดโมเดล AI (ครั้งแรกครั้งเดียว)") if stage["name"] == "model" \
-                    else steps.get(key, key)
-                return what + (T(" (ขั้น {i}/{n})", i=i, n=n) if n > 1 else "")
-
-            tail: list[str] = []
-
-            def read_err():  # tqdm พิมพ์เปอร์เซ็นต์ทาง stderr
-                buf = b""
-                while True:
-                    chunk = proc.stderr.read1(4096)
-                    if not chunk:
-                        break
-                    buf = (buf + chunk)[-4000:]
-                    text = buf.decode("utf-8", "replace")
-                    pcts = re.findall(r"(\d{1,3})%\|", text)
-                    if pcts and stage["name"] in ("model", "separate"):
-                        pct = int(pcts[-1]) / 100
-                        i, n, _key = stage["step"]
-                        emit(("status", f"{step_text()}…  {pct * 100:.0f}%"))
-                        # หลายขั้น: หลอดเดียวไล่ตั้งแต่ขั้นแรกจนขั้นสุดท้าย (ตอนโหลดโมเดลแสดงเปอร์เซ็นต์ของการโหลด)
-                        emit(("progress", pct if stage["name"] == "model" else (i - 1 + pct) / n))
-                        if stage["name"] == "separate":
-                            overall(0.03 + 0.97 * (i - 1 + pct) / n)
-                    tail[:] = [ln for ln in re.split(r"[\r\n]+", text) if ln.strip()][-3:]
-
-            def watch_cancel():
-                while proc.poll() is None:
-                    if self.cancel.wait(0.3):
-                        proc.kill()
-                        return
-
-            threading.Thread(target=read_err, daemon=True).start()
-            threading.Thread(target=watch_cancel, daemon=True).start()
-            result, fail = None, None
-            for raw in proc.stdout:
-                kind, _, rest = raw.decode("utf-8", "replace").strip().partition(" ")
-                if kind == "STEP":
-                    i, n, key = rest.split()
-                    stage["step"] = (int(i), int(n), key)
-                elif kind == "STAGE":
-                    stage["name"] = rest
-                    emit(("busy", None))
-                    emit(("status", {
-                        "load": T("กำลังเปิดตัวแยกเสียง (AI)…"),
-                        "model": T("กำลังเตรียมโมเดล AI… (ครั้งแรกต้องดาวน์โหลดโมเดล รอสักครู่)"),
-                        "npu": T("กำลังเตรียม NPU… (ครั้งแรกราว 30 วินาที ครั้งต่อไปเร็ว)"),
-                        "convert": T("กำลังเตรียมโมเดลสำหรับการ์ดจอ… (ครั้งแรกครั้งเดียว ราว 1 นาที)"),
-                    }.get(rest) or step_text() + "…"))
-                elif kind == "DONE":
-                    result = json.loads(rest)
-                elif kind == "FAIL":
-                    fail = rest
-            proc.wait()
-            if self.cancel.is_set():
-                raise yt_dlp.utils.DownloadCancelled()
-            if not result or "vocals" not in result or "music" not in result:
-                raise RuntimeError(fail or " ".join(tail)[-200:] or T("ตัวแยกเสียงหยุดทำงาน (รหัส {n})", n=proc.returncode))
-            try:
-                os.remove(wav)
-            except OSError:
-                pass
+            # ส่วนแยกเสียงที่ทำไปแล้ว 0..1 > เปอร์เซ็นต์รวม start..95%
+            files, video, dur = self.run_separation(
+                src, tmp, model, lambda f: emit(("overall", start + (0.95 - start) * f)))
             emit(("status", T("กำลังเตรียมเครื่องเล่น…")))
             emit(("overall", 0.97))
-            files = {k: f for k, f in result.items() if k in ("vocals", "backing", "music")}
-            pcm = {k: load_pcm(self.ffmpeg or "ffmpeg", f) for k, f in files.items()}
+            pcm = load_pcms(self.ffmpeg or "ffmpeg", files)
             peaks = {k: pcm_peaks(a) for k, a in pcm.items()}
             dur = max(len(a) for a in pcm.values()) / Player.SR or dur
             emit(("separated", (base, files, pcm, peaks, dur, tmp, video)))
@@ -4553,8 +5046,117 @@ class App(ctk.CTk, *DND_BASES):
             emit(("finish", (T("หยุดแล้ว"), MUTED)))
         except Exception as e:
             shutil.rmtree(tmp, ignore_errors=True)
-            msg = T("แบบที่เลือกต้องโหลดชุด AI เพิ่มก่อน") if "NEED_AI_PACK" in str(e) else str(e)[:220]
-            emit(("finish", (T("✘ แยกเสียงไม่สำเร็จ: ") + msg, BAD)))
+            emit(("finish", (T("✘ แยกเสียงไม่สำเร็จ: ") + self.sep_error(e), BAD)))
+
+    def run_separation(self, src: str, tmp: str, model: str, overall, prefix: str = ""):
+        """แปลงเป็น wav > เรียก separate.py (โปรเซสแยก กดหยุดได้)  คืน (ไฟล์ผลแต่ละส่วน, ไฟล์ต้นทางถ้ามีภาพ, ความยาว)
+        overall(f) = รายงานส่วนที่ทำไปแล้ว 0..1  prefix = ข้อความนำหน้าสถานะ (คิว: "ไฟล์ 2/5 · ")
+        กดหยุด = DownloadCancelled  ไม่สำเร็จ = ข้อผิดพลาดอื่น  (ผู้เรียกเป็นคนลบโฟลเดอร์ tmp)"""
+        emit = self.events.put
+
+        def say(text: str):
+            emit(("status", prefix + text))
+
+        overall(0.0)
+        emit(("busy", None))
+        emit(("stoppable", None))
+        say(T("เตรียมไฟล์เสียง…"))
+        no_win = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        wav = os.path.join(tmp, "input.wav")
+        r = subprocess.run(
+            [self.ffmpeg or "ffmpeg", "-hide_banner", "-y", "-i", src, "-vn", "-ac", "2", "-ar", "44100", wav],
+            capture_output=True, creationflags=no_win,
+        )
+        err = r.stderr.decode("utf-8", "replace")
+        if r.returncode or not os.path.exists(wav):
+            last = err.strip().splitlines()[-1][:150] if err.strip() else ""
+            raise RuntimeError(T("เปิดไฟล์เสียงไม่ได้ ") + last)
+        # มีภาพจริง (ไม่นับรูปปกที่ฝังในไฟล์เพลง)
+        video = src if re.search(r"Stream #[^\n]*: Video: (?![^\n]*attached pic)", err) else None
+        m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
+        dur = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0.0
+        if self.cancel.is_set():
+            raise yt_dlp.utils.DownloadCancelled()
+        overall(0.03)
+        MODEL_DIR.mkdir(exist_ok=True)
+        env = os.environ | {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "MELODROP_NPU_DIR": str(NPU_DIR)}
+        proc = subprocess.Popen(
+            [str(self.python_exe()), str(APP_DIR / "separate.py"), wav, tmp, "track", model, str(MODEL_DIR),
+             self.eff_device(),
+             ",".join((MODEL_EXTRAS.get(model, []) if self.eff_level() == "fine" else []) + self.eff_extras())],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, creationflags=no_win,
+        )
+        stage = {"name": "load", "step": (1, 1, "separate")}
+        steps = {
+            "separate": T("กำลังแยกเสียงร้องกับดนตรี"), "ensemble": T("กำลังแยกซ้ำด้วยโมเดลที่ 2"),
+            "dereverb": T("กำลังลบเสียงก้อง"), "denoise": T("กำลังลบเสียงซ่า"),
+            "karaoke": T("กำลังแยกเสียงประสาน"),
+        }
+
+        def step_text() -> str:
+            i, n, key = stage["step"]
+            what = T("กำลังดาวน์โหลดโมเดล AI (ครั้งแรกครั้งเดียว)") if stage["name"] == "model" \
+                else steps.get(key, key)
+            return what + (T(" (ขั้น {i}/{n})", i=i, n=n) if n > 1 else "")
+
+        tail: list[str] = []
+
+        def read_err():  # tqdm พิมพ์เปอร์เซ็นต์ทาง stderr
+            buf = b""
+            while True:
+                chunk = proc.stderr.read1(4096)
+                if not chunk:
+                    break
+                buf = (buf + chunk)[-4000:]
+                text = buf.decode("utf-8", "replace")
+                pcts = re.findall(r"(\d{1,3})%\|", text)
+                if pcts and stage["name"] in ("model", "separate"):
+                    pct = int(pcts[-1]) / 100
+                    i, n, _key = stage["step"]
+                    say(f"{step_text()}…  {pct * 100:.0f}%")
+                    # หลายขั้น: หลอดเดียวไล่ตั้งแต่ขั้นแรกจนขั้นสุดท้าย (ตอนโหลดโมเดลแสดงเปอร์เซ็นต์ของการโหลด)
+                    emit(("progress", pct if stage["name"] == "model" else (i - 1 + pct) / n))
+                    if stage["name"] == "separate":
+                        overall(0.03 + 0.97 * (i - 1 + pct) / n)
+                tail[:] = [ln for ln in re.split(r"[\r\n]+", text) if ln.strip()][-3:]
+
+        def watch_cancel():
+            while proc.poll() is None:
+                if self.cancel.wait(0.3):
+                    proc.kill()
+                    return
+
+        threading.Thread(target=read_err, daemon=True).start()
+        threading.Thread(target=watch_cancel, daemon=True).start()
+        result, fail = None, None
+        for raw in proc.stdout:
+            kind, _, rest = raw.decode("utf-8", "replace").strip().partition(" ")
+            if kind == "STEP":
+                i, n, key = rest.split()
+                stage["step"] = (int(i), int(n), key)
+            elif kind == "STAGE":
+                stage["name"] = rest
+                emit(("busy", None))
+                say({
+                    "load": T("กำลังเปิดตัวแยกเสียง (AI)…"),
+                    "model": T("กำลังเตรียมโมเดล AI… (ครั้งแรกต้องดาวน์โหลดโมเดล รอสักครู่)"),
+                    "npu": T("กำลังเตรียม NPU… (ครั้งแรกราว 30 วินาที ครั้งต่อไปเร็ว)"),
+                    "convert": T("กำลังเตรียมโมเดลสำหรับการ์ดจอ… (ครั้งแรกครั้งเดียว ราว 1 นาที)"),
+                }.get(rest) or step_text() + "…")
+            elif kind == "DONE":
+                result = json.loads(rest)
+            elif kind == "FAIL":
+                fail = rest
+        proc.wait()
+        if self.cancel.is_set():
+            raise yt_dlp.utils.DownloadCancelled()
+        if not result or "vocals" not in result or "music" not in result:
+            raise RuntimeError(fail or " ".join(tail)[-200:] or T("ตัวแยกเสียงหยุดทำงาน (รหัส {n})", n=proc.returncode))
+        try:
+            os.remove(wav)
+        except OSError:
+            pass
+        return {k: f for k, f in result.items() if k in ("vocals", "backing", "music")}, video, dur
 
     # ---------- สถานะ ----------
     def set_status(self, text: str, color: str = MUTED):
@@ -4562,6 +5164,7 @@ class App(ctk.CTk, *DND_BASES):
 
     def set_busy(self, on: bool, fetching: bool = False):
         self.busy = on
+        self.dl_prog = ""
         self.confirm_btn.configure(state="disabled" if on else "normal", text=T("กำลังอ่าน…") if on and fetching else T("ยืนยัน"))
         self.refresh_action()
         self.local_btn.configure(state="disabled" if on else "normal")
@@ -4578,13 +5181,21 @@ class App(ctk.CTk, *DND_BASES):
         try:
             while True:
                 kind, val = self.events.get_nowait()
-                if kind in ("progress", "status"):
+                if kind in ("progress", "status", "button"):
                     latest[kind] = val
                     continue
                 if kind == "overall":
                     if self.job_pct is not None:
                         self.job_pct = max(self.job_pct, min(int(val * 100), 99))
                         self.refresh_action()
+                    continue
+                if kind == "item":  # ผลของคลิปในเพลย์ลิสต์: ระบายสีแถว
+                    i, state = val
+                    self.item_state[i] = state
+                    if not state:
+                        del self.item_state[i]
+                    if i in self.item_rows:
+                        self.paint_item(i, i in self.pl_available())
                     continue
                 if kind == "busy":
                     latest.pop("progress", None)
@@ -4594,6 +5205,7 @@ class App(ctk.CTk, *DND_BASES):
                     self.end_bar()
                     self.bar.set(0)
                     self.set_busy(False)
+                    self.info_time = time.monotonic()
                     self.show_info(*val)
                 elif kind == "choose":
                     self.end_bar()
@@ -4662,6 +5274,14 @@ class App(ctk.CTk, *DND_BASES):
                         r["prog"].pack_forget()
                         r["btn"].configure(state="normal", fg_color=ACCENT)
                         r["btn"].pack()
+                elif kind == "queue":  # สถานะของไฟล์ในคิวแยกเสียง
+                    self.queue_state[val[0]] = val[1]
+                    self.paint_queue()
+                elif kind == "queue_done":  # จบคิว: ไฟล์ที่เสร็จแล้วออกจากรายการ (ที่ไม่สำเร็จ/ยังไม่ได้ทำ ค้างไว้ให้กดใหม่)
+                    self.sep_files = [f for f in self.sep_files if f not in val]
+                    self.queue_state = {f: st for f, st in self.queue_state.items() if st == "fail"}
+                    self.paint_local()
+                    self.layout()
                 elif kind == "separated":
                     base, files, pcm, peaks, dur, tmp, video = val
                     try:
@@ -4690,6 +5310,9 @@ class App(ctk.CTk, *DND_BASES):
             self.bar.set(latest["progress"])
         if "status" in latest:
             self.set_status(latest["status"])
+        if "button" in latest and self.busy and latest["button"] != self.dl_prog:
+            self.dl_prog = latest["button"]
+            self.refresh_action()
         self.after(100, self.pump)
 
 

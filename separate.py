@@ -43,6 +43,10 @@ YAMLS = {
 }
 
 
+# ความละเอียดตัวเลขตอนรัน RoFormer ด้วย PyTorch บนการ์ด NVIDIA (ตัวเลือกของ audio-separator)
+PRECISION = {"autocast": {"use_autocast": True}, "fp16": {"use_native_fp16": True}, "fp32": {}}
+
+
 def cuda_torch() -> bool:
     """มี PyTorch รุ่นการ์ดจอ NVIDIA (CUDA) และมีการ์ด NVIDIA จริง: RoFormer ใช้ PyTorch (เร็วสุด)
     ไม่ต้อง import torch (ช้า) แค่ดูรุ่นที่ติดตั้ง"""
@@ -211,6 +215,9 @@ def main():
                     # .onnx ผ่าน audio-separator: segment_size ไม่ตรงกับโมเดล จะถูกแปลงเป็น PyTorch แล้วรันบนการ์ดจอ
                     extra["mdx_params"] = {"hop_length": 1024, "segment_size": 512, "overlap": 0.25,
                                            "batch_size": 1, "enable_denoise": False}
+                    # การ์ด NVIDIA: คำนวณแบบ 16 บิตผสม (autocast) แบบที่ไฟล์ตั้งค่าของโมเดลกำหนด (use_amp) เร็วขึ้นราวเท่าตัว
+                    # ผลต่างจากแบบ 32 บิตต่ำกว่าเสียงเพลงราว 75 dB  ตั้ง MELODROP_PRECISION=fp32 เพื่อใช้แบบเดิม
+                    extra.update(PRECISION.get(os.environ.get("MELODROP_PRECISION", "autocast"), {}))
 
         def write(dest: str, audio) -> str:
             m = float(np.abs(audio).max()) if audio.size else 0.0
